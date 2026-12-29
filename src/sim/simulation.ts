@@ -1,0 +1,43 @@
+import { City } from './city';
+import { buildRoads, type RoadNetwork } from './roads';
+import { Terrain } from './terrain';
+import { Traffic } from './traffic';
+
+export const TICK = 1 / 20;
+const MAX_TICKS_PER_FRAME = 12;
+
+/**
+ * The whole game world, independent of graphics. It advances in fixed ticks, so
+ * the same inputs always give the same result whatever the frame rate.
+ */
+export class Simulation {
+  readonly terrain = new Terrain();
+  readonly roads: RoadNetwork = buildRoads(this.terrain);
+  readonly city = new City(this.roads, this.terrain);
+  readonly traffic: Traffic;
+  /** Game seconds per real second; 0 pauses. */
+  speed = 1;
+  time = 0;
+  private pending = 0;
+
+  constructor(vehicles = 5500) {
+    this.traffic = new Traffic(this.roads, this.terrain, vehicles);
+  }
+
+  step(): void {
+    this.time += TICK;
+    this.traffic.step(TICK);
+  }
+
+  /** Advances by real time. Returns how far we are between the last two ticks, in [0, 1). */
+  advance(realSeconds: number): number {
+    this.pending += realSeconds * this.speed;
+    // After a long stall, skip the lost time instead of freezing while catching up.
+    this.pending = Math.min(this.pending, TICK * MAX_TICKS_PER_FRAME);
+    while (this.pending >= TICK) {
+      this.pending -= TICK;
+      this.step();
+    }
+    return this.pending / TICK;
+  }
+}
