@@ -6,6 +6,8 @@ and the look of the city by day and night.
 
 ## Run it
 
+On Windows, double-click `play.bat`. It needs [Node.js](https://nodejs.org). Or, in a terminal:
+
 ```
 npm install
 npm run dev
