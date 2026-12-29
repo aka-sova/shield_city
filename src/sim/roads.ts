@@ -1,15 +1,19 @@
 import { Random } from './random';
-import { lerp, smoothstep, valueNoise } from './noise';
-import { coastX, inland, settlementFraction, type Terrain } from './terrain';
-import { CENTRAL_PARK, SETTLEMENTS } from './world';
+import { clamp, lerp, smoothstep, valueNoise } from './noise';
+import { coastX, inland, inRiverPark, type Terrain, urbanFraction } from './terrain';
+import { JAFFA_HILL, LANDMARKS } from './world';
 
-export type RoadClass = 'street' | 'avenue' | 'highway';
+export type RoadClass = 'street' | 'avenue' | 'boulevard' | 'highway' | 'ayalon';
 
+/** Lanes are the distances of each lane's centre from the middle of the road. */
 export const ROAD: Record<RoadClass, { width: number; lanes: readonly number[]; speed: number }> = {
-  // Lanes are the distances of each lane's centre from the middle of the road.
-  street: { width: 9, lanes: [2.2], speed: 11 },
-  avenue: { width: 17, lanes: [2.4, 6], speed: 15 },
-  highway: { width: 24, lanes: [3.6, 8], speed: 25 },
+  street: { width: 9, lanes: [2.2], speed: 10 },
+  avenue: { width: 17, lanes: [2.4, 6], speed: 14 },
+  /** Trees grow on a wide strip in the middle. */
+  boulevard: { width: 26, lanes: [6.4, 10], speed: 13 },
+  highway: { width: 24, lanes: [3.6, 8], speed: 23 },
+  /** The Ayalon highway, with a railway between its two halves. */
+  ayalon: { width: 52, lanes: [10.5, 14.1, 17.7, 21.3], speed: 26 },
 };
 
 export interface RoadNode {
@@ -17,15 +21,19 @@ export interface RoadNode {
   y: number;
   z: number;
   edges: number[];
+  /** Traffic cannot cross the middle here, only go straight on or turn right. */
+  divided: boolean;
 }
 
 export interface RoadEdge {
   a: number;
   b: number;
   kind: RoadClass;
-  /** 0 for north-south roads, 1 for east-west roads. */
+  /** 0 for roads along the coast, 1 for roads leading inland. */
   axis: 0 | 1;
   length: number;
+  /** A ramp or bridge: its height runs straight from node to node instead of following the ground. */
+  elevated: boolean;
 }
 
 /** A city block, bounded by four roads. Corners run clockwise seen from above. */
@@ -39,10 +47,52 @@ export interface RoadNetwork {
   nodes: RoadNode[];
   edges: RoadEdge[];
   blocks: Block[];
+  /** Middle of the railway, north to south. */
+  railway: [x: number, z: number][];
 }
 
 const SEED = 101;
-const AVENUE_EVERY = 5;
+const MAJOR_EVERY = 5;
+const BRIDGE_HEIGHT = 7.5;
+
+/** The street grid is turned to run along the coast. */
+const TURN = (18 * Math.PI) / 180;
+const COS = Math.cos(TURN);
+const SIN = Math.sin(TURN);
+/** Average position of the coast in grid coordinates. */
+const COAST_U = -1600;
+const HIGHWAY_U = 1330;
+const HIGHWAY_V = -1450;
+
+/** Approximate grid coordinates: u leads inland and v runs south along the coast. */
+export const toGrid = (x: number, z: number): [u: number, v: number] => [x * COS + z * SIN, z * COS - x * SIN];
+
+function turned(u: number, v: number): [number, number] {
+  // Far inland the grid gradually turns back to north.
+  const t = clamp((u - 4500) / 4000, 0, 1);
+  const bent = Math.min(u, 4500) + 4000 * (t - t ** 3 + t ** 4 / 2);
+  return [u * COS - v * SIN * (1 - smoothstep(0, 1, t)), v * COS + bent * SIN];
+}
+
+/** Where the coast crosses a row of the grid. */
+function coastU(v: number): number {
+  let u = COAST_U;
+  for (let i = 0; i < 6; i++) {
+    const [x, z] = turned(u, v);
+    u += (coastX(z) - x) * COS;
+  }
+  return u;
+}
+
+function warp(u: number, v: number, coast: number): [number, number] {
+  const coastal = 1 - smoothstep(-1300, 1000, u);
+  const loose = smoothstep(-1300, -300, u) * smoothstep(0, 700, Math.abs(u - HIGHWAY_U));
+  const [x, z] = turned(u + (coast - COAST_U) * coastal, v);
+  return [
+    x + (valueNoise(u / 1900, v / 1900, 61) - 0.5) * 150 * loose,
+    z + (valueNoise(u / 1700, v / 1700, 62) - 0.5) * 170 * loose,
+  ];
+}
 
 function spacedLines(from: number, to: number, min: number, max: number, rng: Random): number[] {
   const lines: number[] = [];
@@ -52,14 +102,6 @@ function spacedLines(from: number, to: number, min: number, max: number, rng: Ra
 
 const nearestIndex = (lines: number[], target: number) =>
   lines.reduce((best, v, i) => (Math.abs(v - target) < Math.abs(lines[best] - target) ? i : best), 0);
-
-/** Bends the regular street grid so that it follows the coast and feels organic. */
-function warp(u: number, v: number): [number, number] {
-  const coastal = 1 - smoothstep(-3600, 1200, u);
-  const x = u + (coastX(v) + 4100) * coastal + (valueNoise(u / 2300, v / 2300, 61) - 0.5) * 260;
-  const z = v + (valueNoise(u / 2100, v / 2100, 62) - 0.5) * 300;
-  return [x, z];
-}
 
 /** Moves every side of a convex quad inwards by its own distance. */
 function insetQuad(q: [number, number][], insets: number[]): [number, number][] {
@@ -79,39 +121,67 @@ function insetQuad(q: [number, number][], insets: number[]): [number, number][] 
   });
 }
 
+/** Places that have no regular street grid. */
+function isReserved(x: number, z: number): boolean {
+  const { azrieli, roundTower, powerStation } = LANDMARKS;
+  const within = (place: { x: number; z: number }, radius: number) => Math.hypot(x - place.x, z - place.z) < radius;
+  return (
+    within(JAFFA_HILL, JAFFA_HILL.radius + 45) ||
+    within(powerStation, powerStation.clear + 40) ||
+    within(azrieli, azrieli.clear) ||
+    within(roundTower, roundTower.clear + 45)
+  );
+}
+
 export function buildRoads(terrain: Terrain): RoadNetwork {
   const rng = new Random(SEED);
-  const us = spacedLines(-5200, 19000, 95, 165, rng);
-  const vs = spacedLines(-21000, 21000, 85, 140, rng);
-  const highwayCol = nearestIndex(us, 1500);
-  const highwayRow = nearestIndex(vs, 0);
-  const columnClass = (c: number): RoadClass =>
-    c === highwayCol ? 'highway' : (c - highwayCol) % AVENUE_EVERY === 0 ? 'avenue' : 'street';
-  const rowClass = (r: number): RoadClass =>
-    r === highwayRow ? 'highway' : (r - highwayRow) % AVENUE_EVERY === 0 ? 'avenue' : 'street';
+  const us = spacedLines(COAST_U + 168, 11_800, 92, 150, rng);
+  const vs = spacedLines(-12_400, 14_000, 84, 130, rng);
+  const main = nearestIndex(us, HIGHWAY_U);
+  const cross = nearestIndex(vs, HIGHWAY_V);
+  const modulo = (n: number, m: number) => ((n % m) + m) % m;
+  const columnClass = (c: number): RoadClass => {
+    if (c === main) return 'ayalon';
+    if (c === 0) return 'avenue';
+    if (modulo(c - main, MAJOR_EVERY) !== 0) return 'street';
+    return modulo(c - main, MAJOR_EVERY * 2) === 0 ? 'boulevard' : 'avenue';
+  };
+  const rowClass = (r: number, c: number): RoadClass => {
+    if (r === cross) return c >= main ? 'highway' : 'boulevard';
+    if (modulo(r - cross, MAJOR_EVERY) !== 0) return 'street';
+    return modulo(r - cross, MAJOR_EVERY * 3) === 0 ? 'boulevard' : 'avenue';
+  };
 
   const cols = us.length;
   const rows = vs.length;
   const position: [number, number][] = new Array(cols * rows);
   const urban = new Int8Array(cols * rows).fill(-1);
   const present = new Uint8Array(cols * rows);
+  const park = new Uint8Array(cols * rows);
   for (let r = 0; r < rows; r++) {
+    const coast = coastU(vs[r]);
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
-      const [x, z] = warp(us[c], vs[r]);
+      const [x, z] = warp(us[c], vs[r], coast);
       position[i] = [x, z];
-      const s = inland(x, z);
-      if (s > 230) urban[i] = SETTLEMENTS.findIndex((t) => settlementFraction(t, x, z) < 1);
-      const onHighway = (c === highwayCol || r === highwayRow) && s > 230;
-      present[i] = urban[i] >= 0 || onHighway ? 1 : 0;
+      if (inland(x, z) < 120) continue;
+      if (!isReserved(x, z)) {
+        const { fraction, settlement } = urbanFraction(x, z);
+        if (fraction < 1) urban[i] = settlement;
+      }
+      park[i] = inRiverPark(x, z) ? 1 : 0;
+      present[i] = urban[i] >= 0 || c === main || (r === cross && c >= main) ? 1 : 0;
     }
   }
 
-  // No roads cross the central park, except the highway.
-  const inPark = (i: number) =>
-    Math.abs(position[i][0] - CENTRAL_PARK.x) < CENTRAL_PARK.halfX &&
-    Math.abs(position[i][1] - CENTRAL_PARK.z) < CENTRAL_PARK.halfZ;
-  const isOpen = (i: number, j: number, kind: RoadClass) => kind === 'highway' || !(inPark(i) && inPark(j));
+  /** Whether the road from grid point i to its neighbour j is built at all. */
+  const isOpen = (i: number, j: number, kind: RoadClass, axis: 0 | 1): boolean => {
+    // Only main roads cross the river and its park.
+    if (park[i] && park[j]) return axis === 0 ? kind !== 'street' : kind === 'highway';
+    // The highway has few entrances.
+    const besideMain = axis === 1 && (i % cols === main || j % cols === main);
+    return !(besideMain && kind === 'street' && modulo(Math.floor(i / cols) - cross, MAJOR_EVERY) !== 2);
+  };
 
   // Merge some neighbouring blocks into larger ones by leaving out the street between them.
   const blocks: Block[] = [];
@@ -124,44 +194,63 @@ export function buildRoads(terrain: Terrain): RoadNetwork {
     for (let c = 0; c < cols - 1; c++) {
       if (!isBlock(r, c)) continue;
       let end = c + 1;
-      const nearPark = [0, cols].some((row) => [c, end, end + 1].some((col) => inPark(r * cols + row + col)));
-      if (columnClass(end) === 'street' && !nearPark && isBlock(r, end) && rng.chance(0.2)) {
+      const special = [0, cols].some((row) =>
+        [c, end, end + 1].some((col) => park[r * cols + row + col] || col === main),
+      );
+      if (columnClass(end) === 'street' && !special && isBlock(r, end) && rng.chance(0.14)) {
         removed.add(r * cols + end);
         end++;
       }
       const quad = [r * cols + c, r * cols + end, (r + 1) * cols + end, (r + 1) * cols + c];
-      const sides = [rowClass(r), columnClass(end), rowClass(r + 1), columnClass(c)];
-      const insets = sides.map((kind, i) => (isOpen(quad[i], quad[(i + 1) % 4], kind) ? ROAD[kind].width / 2 : 0));
+      const sides: [RoadClass, 0 | 1][] = [
+        [rowClass(r, c), 1],
+        [columnClass(end), 0],
+        [rowClass(r + 1, c), 1],
+        [columnClass(c), 0],
+      ];
+      const insets = sides.map(([kind, axis], i) =>
+        isOpen(quad[i], quad[(i + 1) % 4], kind, axis) ? ROAD[kind].width / 2 : 0,
+      );
       const corners = insetQuad(quad.map((i) => position[i]), insets);
       blocks.push({ corners, settlement: urban[r * cols + c] });
       c = end - 1;
     }
   }
 
-  // Links between neighbouring grid points.
+  // Links between neighbouring grid points. Main roads cross the highway on bridges,
+  // which are separate points above it.
+  const bridge = (r: number) => cols * rows + r;
   const links: { a: number; b: number; kind: RoadClass; axis: 0 | 1 }[] = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       if (!present[i]) continue;
-      const linked = (j: number, kind: RoadClass) =>
-        present[j] && isOpen(i, j, kind) && (kind === 'highway' || (urban[i] >= 0 && urban[j] >= 0));
-      if (r + 1 < rows && linked(i + cols, columnClass(c)) && !removed.has(i)) {
-        links.push({ a: i, b: i + cols, kind: columnClass(c), axis: 0 });
+      const linked = (j: number, kind: RoadClass, axis: 0 | 1) =>
+        present[j] &&
+        isOpen(i, j, kind, axis) &&
+        (kind === 'highway' || kind === 'ayalon' || (urban[i] >= 0 && urban[j] >= 0));
+      const column = columnClass(c);
+      if (r + 1 < rows && linked(i + cols, column, 0) && !removed.has(i)) {
+        links.push({ a: i, b: i + cols, kind: column, axis: 0 });
       }
-      if (c + 1 < cols && linked(i + 1, rowClass(r))) {
-        links.push({ a: i, b: i + 1, kind: rowClass(r), axis: 1 });
+      const row = rowClass(r, c);
+      if (c + 1 < cols && linked(i + 1, row, 1)) {
+        const over = (index: number, col: number) => (row !== 'street' && col === main ? bridge(r) : index);
+        links.push({ a: over(i, c), b: over(i + 1, c + 1), kind: row, axis: 1 });
       }
     }
   }
 
-  // Keep only the part connected to the main highway junction.
+  // Keep only the part connected to the middle of the highway.
   const neighbours = new Map<number, number[]>();
   for (const { a, b } of links) {
-    neighbours.set(a, [...(neighbours.get(a) ?? []), b]);
-    neighbours.set(b, [...(neighbours.get(b) ?? []), a]);
+    for (const [from, to] of [[a, b], [b, a]]) {
+      const list = neighbours.get(from);
+      if (list) list.push(to);
+      else neighbours.set(from, [to]);
+    }
   }
-  const start = highwayRow * cols + highwayCol;
+  const start = cross * cols + main;
   const nodeOf = new Map<number, number>([[start, 0]]);
   const queue = [start];
   for (const i of queue) {
@@ -172,8 +261,11 @@ export function buildRoads(terrain: Terrain): RoadNetwork {
     }
   }
   const nodes: RoadNode[] = queue.map((i) => {
-    const [x, z] = position[i];
-    return { x, y: terrain.heightAt(x, z), z, edges: [] };
+    const above = i >= cols * rows;
+    const ground = above ? (i - cols * rows) * cols + main : i;
+    const [x, z] = position[ground];
+    const y = terrain.heightAt(x, z) + (above ? BRIDGE_HEIGHT : 0);
+    return { x, y, z, edges: [], divided: !above && ground % cols === main };
   });
   const edges: RoadEdge[] = [];
   for (const link of links) {
@@ -183,9 +275,11 @@ export function buildRoads(terrain: Terrain): RoadNetwork {
     const length = Math.hypot(nodes[b].x - nodes[a].x, nodes[b].z - nodes[a].z);
     nodes[a].edges.push(edges.length);
     nodes[b].edges.push(edges.length);
-    edges.push({ a, b, kind: link.kind, axis: link.axis, length });
+    const elevated = link.a >= cols * rows || link.b >= cols * rows;
+    edges.push({ a, b, kind: link.kind, axis: link.axis, length, elevated });
   }
-  return { nodes, edges, blocks };
+  const railway = vs.map((_, r) => r * cols + main).filter((i) => nodeOf.has(i)).map((i) => position[i]);
+  return { nodes, edges, blocks, railway };
 }
 
 /** Point on a straight road, `t` in [0, 1] from a to b. */
@@ -193,3 +287,14 @@ export const alongEdge = (net: RoadNetwork, edge: RoadEdge, t: number): [number,
   lerp(net.nodes[edge.a].x, net.nodes[edge.b].x, t),
   lerp(net.nodes[edge.a].z, net.nodes[edge.b].z, t),
 ];
+
+/** Height of the road surface at `t` along an edge, for a point (x, z) on it. */
+export const roadHeight = (
+  net: RoadNetwork,
+  terrain: Terrain,
+  edge: RoadEdge,
+  t: number,
+  x: number,
+  z: number,
+): number =>
+  edge.elevated ? lerp(net.nodes[edge.a].y, net.nodes[edge.b].y, clamp(t, 0, 1)) : terrain.heightAt(x, z);

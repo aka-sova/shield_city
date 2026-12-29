@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
 import { curvatureDrop } from '../render/atmosphere';
 import { MAX_DISTANCE, MIN_DISTANCE, type CameraRig, type View } from '../render/cameraRig';
-import type { Simulation } from '../sim/simulation';
-import { DOWNTOWN, SETTLEMENTS, SPACE_ALTITUDE } from '../sim/world';
+import { FULL_GRAPHICS, LIGHT_GRAPHICS, type SettingName, type Settings } from '../settings';
+import type { Simulation, TimeOfDay, Weather } from '../sim/simulation';
+import { DISTANT_CITIES, fromLatLon, SETTLEMENTS, SPACE_ALTITUDE } from '../sim/world';
 
 export interface Level extends View {
   name: string;
@@ -15,16 +16,40 @@ const SPEEDS = [
   { label: '3×', value: 3 },
 ];
 
+const TIMES: { label: string; value: TimeOfDay }[] = [
+  { label: 'Day', value: 'day' },
+  { label: 'Sunset', value: 'sunset' },
+  { label: 'Night', value: 'night' },
+];
+const WEATHERS: { label: string; value: Weather }[] = [
+  { label: 'Clear', value: 'clear' },
+  { label: 'Cloudy', value: 'cloudy' },
+  { label: 'Rain', value: 'rain' },
+];
+
+/** In order of how much speed is usually gained by switching them off. */
+const OPTIONS: { name: SettingName; label: string; note: string }[] = [
+  { name: 'glow', label: 'Glow', note: 'Light spilling around lamps and windows' },
+  { name: 'sharp', label: 'Full sharpness', note: 'Off draws fewer pixels' },
+  { name: 'shadows', label: 'Shadows', note: '' },
+  { name: 'trees', label: 'Trees', note: '' },
+  { name: 'buildingDetails', label: 'Building details', note: 'Balconies and solar heaters' },
+  { name: 'clouds', label: 'Clouds', note: 'The sky still changes with the weather' },
+  { name: 'streetLights', label: 'Lights of lamps and cars', note: '' },
+  { name: 'raindrops', label: 'Raindrops', note: '' },
+];
+
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** A busy junction downtown, looking along the avenue. */
+/** A junction on a boulevard in the White City, looking along the trees. */
 function streetView(sim: Simulation): Level {
   const { nodes, edges } = sim.roads;
-  const isAvenue = (e: number) => edges[e].kind === 'avenue';
+  const isBoulevard = (e: number) => edges[e].kind === 'boulevard';
   const score = (n: (typeof nodes)[number]) =>
-    n.edges.filter(isAvenue).length === 4 ? Math.hypot(n.x - DOWNTOWN.x, n.z - DOWNTOWN.z) : Infinity;
+    n.edges.length === 4 && n.edges.filter(isBoulevard).length >= 2 ? Math.hypot(n.x + 300, n.z - 700) : Infinity;
   const node = nodes.reduce((best, n) => (score(n) < score(best) ? n : best));
   const north = node.edges
+    .filter(isBoulevard)
     .map((e) => (nodes[edges[e].a] === node ? nodes[edges[e].b] : nodes[edges[e].a]))
     .reduce((a, b) => (a.z < b.z ? a : b));
   return {
@@ -40,7 +65,7 @@ export function createLevels(sim: Simulation): Level[] {
   return [
     { name: 'Space', x: 0, z: 0, distance: MAX_DISTANCE, yaw: 0 },
     { name: 'Region', x: 1500, z: 0, distance: 27_000, yaw: 0 },
-    { name: 'City', x: DOWNTOWN.x + 300, z: DOWNTOWN.z, distance: 4300, yaw: 0.5 },
+    { name: 'City', x: 150, z: 250, distance: 3900, yaw: 0.75 },
     streetView(sim),
   ];
 }
@@ -53,7 +78,8 @@ export class Hud {
   private readonly altitude = document.createElement('output');
   private readonly levelButtons: HTMLButtonElement[];
   private readonly speedButtons: HTMLButtonElement[];
-  private readonly labels: { element: HTMLElement; position: Vector3 }[];
+  private readonly labels: { element: HTMLElement; position: Vector3; from: number; to: number }[] = [];
+  private readonly choices: (() => void)[] = [];
   private readonly point = new Vector3();
   private resumeSpeed = 1;
 
@@ -61,6 +87,7 @@ export class Hud {
     private readonly sim: Simulation,
     private readonly rig: CameraRig,
     readonly levels: Level[],
+    private readonly settings: Settings,
   ) {
     const track = document.createElement('div');
     track.className = 'track';
@@ -88,14 +115,83 @@ export class Hud {
     this.setSpeed(1);
 
     byId('help-close').onclick = () => (byId('help').hidden = true);
-    this.labels = SETTLEMENTS.map((s) => {
-      const element = document.createElement('div');
-      element.className = `label ${s.kind}`;
-      element.append(Object.assign(document.createElement('span'), { textContent: s.name }));
-      byId('labels').append(element);
-      return { element, position: new Vector3(s.x, s.elevation, s.z) };
-    });
+    for (const s of SETTLEMENTS) {
+      // Towns are too close together to name from space.
+      if (s.label) this.addLabel(s.name, s.label, new Vector3(s.x, s.elevation, s.z), 6500, s.label === 'city' ? Infinity : 40_000);
+    }
+    for (const c of DISTANT_CITIES) {
+      const [x, z] = fromLatLon(c.lat, c.lon);
+      if (c.label) this.addLabel(c.name, 'town', new Vector3(x, Math.max(0, sim.terrain.heightAt(x, z)), z), 20_000, Infinity);
+    }
+
+    this.addChoice('day', TIMES, () => sim.timeOfDay, (v) => (sim.timeOfDay = v));
+    this.addChoice('weather', WEATHERS, () => sim.weather, (v) => (sim.weather = v));
+    byId('settings-open').onclick = () => this.toggleSettings();
+    this.buildSettings();
     byId('hud').hidden = false;
+  }
+
+  private addLabel(name: string, kind: string, position: Vector3, from: number, to: number): void {
+    const element = document.createElement('div');
+    element.className = `label ${kind}`;
+    element.append(Object.assign(document.createElement('span'), { textContent: name }));
+    byId('labels').append(element);
+    this.labels.push({ element, position, from, to });
+  }
+
+  private addChoice<T>(id: string, options: { label: string; value: T }[], get: () => T, set: (value: T) => void): void {
+    const buttons = options.map(({ label, value }) => {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => {
+        set(value);
+        this.refreshChoices();
+      };
+      byId(id).append(button);
+      return button;
+    });
+    this.choices.push(() => buttons.forEach((b, i) => (b.ariaPressed = String(options[i].value === get()))));
+    this.refreshChoices();
+  }
+
+  private refreshChoices(): void {
+    for (const refresh of this.choices) refresh();
+  }
+
+  private buildSettings(): void {
+    const { settings } = this;
+    const boxes = OPTIONS.map(({ name, label, note }) => {
+      const input = Object.assign(document.createElement('input'), { type: 'checkbox' });
+      input.onchange = () => settings.change({ [name]: input.checked });
+      const text = document.createElement('span');
+      text.append(label);
+      if (note) text.append(Object.assign(document.createElement('small'), { textContent: note }));
+      const row = document.createElement('label');
+      row.append(input, text);
+      byId('options').append(row);
+      return { name, input };
+    });
+    for (const [label, values] of [['All on', FULL_GRAPHICS], ['Fastest', LIGHT_GRAPHICS]] as const) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => settings.change(values);
+      byId('presets').append(button);
+    }
+    const refresh = () => boxes.forEach(({ name, input }) => (input.checked = settings.graphics[name]));
+    settings.onChange(refresh);
+    refresh();
+  }
+
+  toggleSettings(): void {
+    const panel = byId('settings');
+    panel.hidden = !panel.hidden;
+    byId('settings-open').ariaExpanded = String(!panel.hidden);
+  }
+
+  nextTimeOfDay(): void {
+    const current = TIMES.findIndex((t) => t.value === this.sim.timeOfDay);
+    this.sim.timeOfDay = TIMES[(current + 1) % TIMES.length].value;
+    this.refreshChoices();
   }
 
   setSpeed(value: number): void {
@@ -148,12 +244,11 @@ export class Hud {
 
   private placeLabels(distance: number): void {
     const { camera } = this.rig;
-    this.labels.forEach(({ element, position }, i) => {
+    this.labels.forEach(({ element, position, from, to }) => {
       const p = this.point.copy(position);
       p.y -= curvatureDrop(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
       p.project(camera);
-      // Towns are too close together to name from space.
-      const show = distance > 6500 && (i === 0 || distance < 70_000) && p.z < 1 && Math.abs(p.x) < 1.1;
+      const show = distance > from && distance < to && p.z < 1 && Math.abs(p.x) < 1.1;
       element.hidden = !show;
       if (!show) return;
       const x = (p.x * 0.5 + 0.5) * window.innerWidth;

@@ -1,5 +1,6 @@
 import { CameraRig } from './render/cameraRig';
 import { WorldView } from './render/worldView';
+import { Settings } from './settings';
 import { Simulation } from './sim/simulation';
 import { attachControls } from './ui/controls';
 import { createLevels, Hud } from './ui/hud';
@@ -8,17 +9,18 @@ function start(): void {
   const canvas = document.getElementById('world') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
   const sim = new Simulation();
+  const settings = new Settings();
   const rig = new CameraRig(sim);
   const levels = createLevels(sim);
   let view: WorldView;
   try {
-    view = new WorldView(canvas, sim, rig);
+    view = new WorldView(canvas, sim, rig, settings);
   } catch (error) {
     console.error(error);
     loading.textContent = 'Shield City needs WebGL 2. Try a current browser with hardware acceleration turned on.';
     return;
   }
-  const hud = new Hud(sim, rig, levels);
+  const hud = new Hud(sim, rig, levels, settings);
   const applyKeys = attachControls(canvas, rig, hud);
 
   const resize = () => view.resize(window.innerWidth, window.innerHeight);
@@ -43,7 +45,7 @@ function start(): void {
     applyKeys(step);
     rig.update(step);
     const blend = sim.advance(dt);
-    view.render(blend, now / 1000, dt);
+    view.render(blend, dt);
     hud.update();
     frames++;
     sinceStats += dt;
@@ -59,7 +61,7 @@ function start(): void {
   };
   requestAnimationFrame(frame);
   requestAnimationFrame(() => loading.classList.add('done'));
-  if (import.meta.env.DEV) Object.assign(window, { game: { sim, rig, view, hud } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { sim, rig, view, hud, settings } });
 }
 
 // Let the browser paint the loading message before the heavy work starts.

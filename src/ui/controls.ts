@@ -58,7 +58,9 @@ export function attachControls(canvas: HTMLCanvasElement, rig: CameraRig, hud: H
     const level = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
     if (level >= 0) rig.flyTo(hud.levels[hud.levels.length - 1 - level]);
     else if (e.code === 'KeyI') hud.toggleStats();
-    else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
+    else if (e.code === 'KeyO') hud.toggleSettings();
+    else if (e.code === 'KeyT') hud.nextTimeOfDay();
+    else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
       e.preventDefault();
       hud.togglePause();
     }

@@ -1,7 +1,7 @@
 import { Random } from './random';
 import { ROAD, type RoadClass, type RoadNetwork } from './roads';
 import type { Terrain } from './terrain';
-import { DOWNTOWN } from './world';
+import { lerp } from './noise';
 
 const SEED = 303;
 const ACCELERATION = 3;
@@ -23,6 +23,8 @@ interface Lane {
   dx: number;
   dz: number;
   length: number;
+  /** Heights at both ends on ramps and bridges; other lanes follow the ground. */
+  ramp: [number, number] | null;
   index: number;
   /** Vehicles in the lane, including those still in the junction before it; leader first. */
   queue: number[];
@@ -37,9 +39,11 @@ interface Turn {
   x2: number;
   z2: number;
   length: number;
+  /** Heights at both ends when the curve is on a bridge. */
+  ramp: [number, number] | null;
 }
 
-const ROUTE_WEIGHT: Record<RoadClass, number> = { street: 1, avenue: 2.6, highway: 5 };
+const ROUTE_WEIGHT: Record<RoadClass, number> = { street: 1, avenue: 2.6, boulevard: 2.6, highway: 4, ayalon: 7 };
 
 /** Ambient city traffic: vehicles keep their distance and obey traffic lights. */
 export class Traffic {
@@ -79,8 +83,8 @@ export class Traffic {
     // Spread vehicles over the lanes in proportion to how busy they should be.
     const slots: { lane: number; at: number }[] = [];
     const weights = this.lanes.map((l) => {
-      const d = Math.hypot(l.x0 - DOWNTOWN.x, l.z0 - DOWNTOWN.z) / DOWNTOWN.radius;
-      return l.length * ROUTE_WEIGHT[l.kind] * (1 + 3 * Math.exp(-d * d));
+      const d = Math.hypot(l.x0, l.z0 - 600) / 2600;
+      return l.length * ROUTE_WEIGHT[l.kind] * (1 + 2.5 * Math.exp(-d * d));
     });
     const total = weights.reduce((a, b) => a + b, 0);
     this.lanes.forEach((lane, id) => {
@@ -103,7 +107,7 @@ export class Traffic {
     this.speed = new Float32Array(this.count);
     this.length = new Float32Array(this.count);
     this.cruise = new Float32Array(this.count);
-    this.turns = slots.map(() => ({ x0: 0, z0: 0, x1: 0, z1: 0, x2: 0, z2: 0, length: 0 }));
+    this.turns = slots.map(() => ({ x0: 0, z0: 0, x1: 0, z1: 0, x2: 0, z2: 0, length: 0, ramp: null }));
     slots.forEach((slot, v) => {
       this.lane[v] = slot.lane;
       this.travelled[v] = slot.at;
@@ -143,6 +147,12 @@ export class Traffic {
             dx,
             dz,
             length: Math.max(1, edge.length - setback[from] - setback[to]),
+            ramp: edge.elevated
+              ? [
+                  lerp(nodes[from].y, nodes[to].y, setback[from] / edge.length),
+                  lerp(nodes[from].y, nodes[to].y, 1 - setback[to] / edge.length),
+                ]
+              : null,
             index,
             queue: [],
           });
@@ -155,7 +165,22 @@ export class Traffic {
   private chooseNext(laneId: number): number {
     const lane = this.lanes[laneId];
     const { edges, nodes } = this.roads;
-    const options = nodes[lane.to].edges.filter((e) => e !== lane.edge);
+    const node = nodes[lane.to];
+    const outermost = lane.index === ROAD[lane.kind].lanes.length - 1;
+    /** How far right a road leads from here: 1 for a right turn, 0 straight on, -1 for a left turn. */
+    const rightness = (e: number) => {
+      const other = nodes[edges[e].a === lane.to ? edges[e].b : edges[e].a];
+      return (lane.dx * (other.z - node.z) - lane.dz * (other.x - node.x)) / edges[e].length;
+    };
+    let options = node.edges.filter((e) => e !== lane.edge);
+    if (node.divided) {
+      // Leave the highway only from its outer lane, and join it only by turning right.
+      const onMain = lane.kind === 'ayalon';
+      const legal = options.filter((e) =>
+        onMain && edges[e].kind === 'ayalon' ? true : rightness(e) > 0.5 && outermost,
+      );
+      options = legal.length > 0 || onMain ? legal : options;
+    }
     if (options.length === 0) options.push(lane.edge);
     const weights = options.map(
       (e) => ROUTE_WEIGHT[edges[e].kind] * (edges[e].axis === lane.axis ? 2.5 : 1),
@@ -171,7 +196,8 @@ export class Traffic {
     }
     const e = options[chosen];
     const candidates = this.lanesOf[e * 2 + (edges[e].a === lane.to ? 0 : 1)];
-    return candidates[Math.min(lane.index, candidates.length - 1)];
+    const rightTurn = edges[e].axis !== lane.axis && rightness(e) > 0;
+    return candidates[rightTurn ? candidates.length - 1 : Math.min(lane.index, candidates.length - 1)];
   }
 
   private isRed(lane: Lane): boolean {
@@ -198,6 +224,8 @@ export class Traffic {
     turn.z1 = turn.z0 + from.dz * reach;
     const polygon = reach + Math.hypot(turn.x2 - turn.x1, turn.z2 - turn.z1);
     turn.length = Math.max(0.5, (chord + polygon) / 2);
+    const ground = this.roads.nodes[from.to].y;
+    turn.ramp = from.ramp || to.ramp ? [from.ramp?.[1] ?? ground, to.ramp?.[0] ?? ground] : null;
     return turn.length;
   }
 
@@ -273,6 +301,8 @@ export class Traffic {
     let z: number;
     let dx = lane.dx;
     let dz = lane.dz;
+    let ramp = lane.ramp;
+    let progress = s / lane.length;
     if (s >= 0) {
       x = lane.x0 + dx * s;
       z = lane.z0 + dz * s;
@@ -280,6 +310,8 @@ export class Traffic {
       const turn = this.turns[v];
       const t = Math.max(0, 1 + s / turn.length);
       const u = 1 - t;
+      ramp = turn.ramp;
+      progress = t;
       x = u * u * turn.x0 + 2 * u * t * turn.x1 + t * t * turn.x2;
       z = u * u * turn.z0 + 2 * u * t * turn.z1 + t * t * turn.z2;
       dx = u * (turn.x1 - turn.x0) + t * (turn.x2 - turn.x1);
@@ -287,7 +319,7 @@ export class Traffic {
     }
     const i = v * 4;
     this.state[i] = x;
-    this.state[i + 1] = this.terrain.heightAt(x, z);
+    this.state[i + 1] = ramp ? lerp(ramp[0], ramp[1], progress) : this.terrain.heightAt(x, z);
     this.state[i + 2] = z;
     this.state[i + 3] = Math.atan2(-dz, dx);
   }

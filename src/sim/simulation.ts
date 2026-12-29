@@ -2,9 +2,13 @@ import { City } from './city';
 import { buildRoads, type RoadNetwork } from './roads';
 import { Terrain } from './terrain';
 import { Traffic } from './traffic';
+import { Trains } from './trains';
 
 export const TICK = 1 / 20;
 const MAX_TICKS_PER_FRAME = 12;
+
+export type TimeOfDay = 'day' | 'sunset' | 'night';
+export type Weather = 'clear' | 'cloudy' | 'rain';
 
 /**
  * The whole game world, independent of graphics. It advances in fixed ticks, so
@@ -15,18 +19,23 @@ export class Simulation {
   readonly roads: RoadNetwork = buildRoads(this.terrain);
   readonly city = new City(this.roads, this.terrain);
   readonly traffic: Traffic;
+  readonly trains = new Trains(this.roads.railway, this.terrain);
+  /** Conditions belong to the simulation because they will affect defenses later. */
+  timeOfDay: TimeOfDay = 'day';
+  weather: Weather = 'clear';
   /** Game seconds per real second; 0 pauses. */
   speed = 1;
   time = 0;
   private pending = 0;
 
-  constructor(vehicles = 5500) {
+  constructor(vehicles = 6500) {
     this.traffic = new Traffic(this.roads, this.terrain, vehicles);
   }
 
   step(): void {
     this.time += TICK;
     this.traffic.step(TICK);
+    this.trains.step(TICK);
   }
 
   /** Advances by real time. Returns how far we are between the last two ticks, in [0, 1). */

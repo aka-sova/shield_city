@@ -1,7 +1,8 @@
 # Shield City
 
-A 3D browser game about defending a city from waves of aerial threats. It is developed in phases;
-this is **phase 1: the world and the camera**.
+A 3D browser game about defending a city from waves of aerial threats. The city resembles Tel Aviv
+and its neighbours. It is developed in phases; **phases 1 and 1.5** are done: the world, the camera,
+and the look of the city by day and night.
 
 ## Run it
 
@@ -19,14 +20,31 @@ Then open http://localhost:5173.
 | Right-drag, Q/E and R/F | Turn and tilt |
 | 1, 2, 3, 4 | Fly to street, city, region, space |
 | Space | Pause |
+| T | Next time of day |
+| O | Graphics settings |
 | I | Show performance figures |
 
 `npm test` runs the tests, `npm run typecheck` checks the types and `npm run build` creates the
 website in `dist/`.
 
+## The city
+
+The coast, the Yarkon river, the Ayalon highway with its railway, the neighbouring cities and the
+best-known landmarks are roughly where they are in reality. Streets and other buildings are
+generated, so the map is recognizable but not an exact copy. `src/sim/world.ts` holds the places;
+`fromLatLon` converts real coordinates to the game map.
+
+Time of day and weather belong to the simulation, because they will affect the defenses later.
+
+## Graphics settings
+
+Every effect that can slow the game down has a checkbox in the settings window, and the choice is
+remembered. When adding a costly effect, add its option to `src/settings.ts` and to `OPTIONS` in
+`src/ui/hud.ts` in the same change.
+
 ## How it is built
 
-- `src/sim/` is the game world: terrain, roads, buildings and traffic. It knows nothing about
+- `src/sim/` is the game world: terrain, roads, buildings, traffic and trains. It knows nothing about
   graphics, advances in fixed ticks of 1/20 s and uses only seeded randomness, so the same inputs
   always give the same result.
 - `src/render/` draws the state of the simulation with Three.js and never changes it.
@@ -34,11 +52,13 @@ website in `dist/`.
 
 Units are metres, north is -z and up is +y. City distances are real, but altitudes are compressed:
 space starts at 35 km. The simulation world is flat. `src/render/atmosphere.ts` bends it into a
-planet while drawing, so anything drawn with a built-in Three.js material follows the curve.
+planet while drawing. Create materials with `worldMaterial` from that file, so that they follow the
+curve and share the light, haze and night lighting that `environment.ts` controls.
 
 ## Phases
 
 1. **World and camera**: terrain, city, traffic, street-to-space zoom
+   - 1.5 **Tel Aviv**: real layout, landmarks, day, sunset and night, weather, graphics settings
 2. First intercept: one rocket type, one battery, radar, building damage
 3. Playable game: waves, money, building, repairs, ammunition, moving batteries
 4. Low and medium layers: drones, cruise missiles, guns, lasers, helicopters, enemy scouts

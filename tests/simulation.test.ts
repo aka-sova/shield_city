@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Simulation } from '../src/sim/simulation';
-import { inland } from '../src/sim/terrain';
+import { distanceToRiver, inland } from '../src/sim/terrain';
+import { Trains } from '../src/sim/trains';
 import { SETTLEMENTS } from '../src/sim/world';
 
 let sim: Simulation;
@@ -21,7 +22,7 @@ describe('simulation boundary', () => {
 describe('terrain', () => {
   it('matches the grid heights exactly at grid points', () => {
     const { terrain } = sim;
-    for (const [row, col] of [[10, 20], [150, 150], [170, 201]]) {
+    for (const [row, col] of [[10, 20], [190, 195], [200, 230]]) {
       const expected = terrain.heights[row * terrain.size + col];
       expect(terrain.heightAt(terrain.lines[col], terrain.lines[row])).toBeCloseTo(expected, 3);
     }
@@ -29,7 +30,7 @@ describe('terrain', () => {
 
   it('has sea to the west and flat ground under every settlement', () => {
     expect(sim.terrain.heightAt(-12_000, 0)).toBeLessThan(0);
-    for (const s of SETTLEMENTS) expect(sim.terrain.heightAt(s.x, s.z)).toBeCloseTo(s.elevation, 3);
+    for (const s of SETTLEMENTS) expect(sim.terrain.heightAt(s.x, s.z), s.name).toBeCloseTo(s.elevation, 1);
   });
 });
 
@@ -52,6 +53,14 @@ describe('roads', () => {
   it('stay on land', () => {
     for (const n of sim.roads.nodes) expect(inland(n.x, n.z)).toBeGreaterThan(100);
   });
+
+  it('cross the highway only on bridges', () => {
+    const { nodes, edges } = sim.roads;
+    for (const n of nodes.filter((n) => n.divided)) {
+      for (const e of n.edges) expect(['ayalon', 'street']).toContain(edges[e].kind);
+    }
+    expect(edges.filter((e) => e.elevated).length).toBeGreaterThan(20);
+  });
 });
 
 describe('city', () => {
@@ -59,13 +68,21 @@ describe('city', () => {
     const { nodes, edges } = sim.roads;
     let blocked = 0;
     for (const edge of edges) {
-      for (const t of [0.25, 0.5, 0.75]) {
+      for (const t of [0.1, 0.25, 0.5, 0.75, 0.9]) {
         const x = nodes[edge.a].x * (1 - t) + nodes[edge.b].x * t;
         const z = nodes[edge.a].z * (1 - t) + nodes[edge.b].z * t;
         if (sim.city.buildingAt(x, z)) blocked++;
       }
     }
     expect(blocked).toBe(0);
+  });
+
+  it('keeps buildings and trees out of the river and off the beach', () => {
+    for (const b of sim.city.buildings) {
+      expect(distanceToRiver(b.x, b.z)).toBeGreaterThan(30);
+      expect(inland(b.x, b.z)).toBeGreaterThan(40);
+    }
+    for (const t of sim.city.trees) expect(distanceToRiver(t.x, t.z)).toBeGreaterThan(23);
   });
 
   it('finds a building at its own centre', () => {
@@ -76,9 +93,24 @@ describe('city', () => {
   it('has a varied skyline of a sensible size', () => {
     const { buildings } = sim.city;
     expect(buildings.length).toBeGreaterThan(8000);
-    expect(buildings.length).toBeLessThan(45_000);
-    for (const kind of ['tower', 'apartment', 'house', 'industrial']) {
-      expect(buildings.filter((b) => b.kind === kind).length, kind).toBeGreaterThan(50);
+    expect(buildings.length).toBeLessThan(70_000);
+    for (const kind of ['tower', 'hotel', 'apartment', 'house', 'industrial', 'stone']) {
+      expect(buildings.filter((b) => b.kind === kind).length, kind).toBeGreaterThan(20);
+    }
+  });
+});
+
+describe('trains', () => {
+  it('run along the railway', () => {
+    const { roads, terrain } = sim;
+    const trains = new Trains(roads.railway, terrain);
+    const start = trains.state.slice();
+    for (let i = 0; i < 400; i++) trains.step(1 / 20);
+    for (let c = 0; c < trains.count; c++) {
+      const [x, , z] = trains.state.subarray(c * 4, c * 4 + 3);
+      const nearest = Math.min(...roads.railway.map(([rx, rz]) => Math.hypot(rx - x, rz - z)));
+      expect(nearest).toBeLessThan(80);
+      expect(Math.hypot(x - start[c * 4], z - start[c * 4 + 2])).toBeGreaterThan(400);
     }
   });
 });

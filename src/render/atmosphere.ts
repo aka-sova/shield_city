@@ -1,7 +1,32 @@
-import { ShaderChunk, Vector3 } from 'three';
+import {
+  Color,
+  MeshLambertMaterial,
+  ShaderChunk,
+  Vector3,
+  type IUniform,
+  type MeshLambertMaterialParameters,
+} from 'three';
 import { PLANET_RADIUS } from '../sim/world';
 
-export const SUN_DIRECTION = new Vector3(-0.55, 0.8, 0.5).normalize();
+/** Light and air shared by every material. `Environment` changes the values. */
+export const world = {
+  uAirHigh: { value: new Color() },
+  uAirLow: { value: new Color() },
+  /** Colour of the horizon in the direction of the sun. */
+  uAirGlow: { value: new Color() },
+  uSunDirection: { value: new Vector3(0, 1, 0) },
+  uSunLight: { value: new Color() },
+  /** Brightness of the surroundings, about 1 by day. */
+  uAmbient: { value: new Color() },
+  uHaze: { value: 1 },
+  /** How bright artificial lights are, 0 to 1, and the share of windows that are lit. */
+  uNight: { value: 0 },
+  uLit: { value: 0 },
+  uStars: { value: 0 },
+  uCloud: { value: 0 },
+  uWet: { value: 0 },
+  uTime: { value: 0 },
+};
 
 const glsl = (v: number) => v.toExponential(8);
 
@@ -16,18 +41,30 @@ export const ATMOSPHERE_GLSL = /* glsl */ `
 #define AIR_HEIGHT 6500.0
 #define AIR_DENSITY (1.0 / 46000.0)
 #define PLANET_RADIUS ${glsl(PLANET_RADIUS)}
-vec3 airColor(float tau) {
-  return mix(vec3(0.085, 0.25, 0.66), vec3(0.60, 0.74, 0.90), 1.0 - exp(-tau * 0.24));
+uniform vec3 uAirHigh, uAirLow, uAirGlow, uSunDirection, uSunLight, uAmbient;
+uniform float uHaze, uNight, uLit, uStars, uCloud, uWet, uTime;
+vec3 airColor(float tau, vec3 direction) {
+  float toSun = dot(direction, uSunDirection) * 0.5 + 0.5;
+  vec3 low = mix(uAirLow, uAirGlow, pow(toSun, 6.0));
+  return mix(uAirHigh, low, 1.0 - exp(-tau * 0.24));
 }
 float hazeDepth(float distance, float fromAltitude, float toAltitude) {
   float a = max(fromAltitude, 0.0) / AIR_HEIGHT;
   float b = max(toAltitude, 0.0) / AIR_HEIGHT;
   float d = a - b;
   float mean = abs(d) < 0.001 ? exp(-a) : (exp(-b) - exp(-a)) / d;
-  return AIR_DENSITY * distance * mean;
+  return AIR_DENSITY * uHaze * distance * mean;
 }
-vec3 applyHaze(vec3 color, float tau) {
-  return mix(airColor(tau * 6.0), color, exp(-tau));
+/** Adds the air between the camera and a point; the offset is from the camera to that point. */
+vec3 applyHaze(vec3 color, vec3 offset) {
+  float distance = length(offset);
+  float tau = hazeDepth(distance, cameraPosition.y, cameraPosition.y + offset.y);
+  return mix(airColor(tau * 6.0, offset / max(distance, 0.001)), color, exp(-tau));
+}
+float hash21(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
 }
 `;
 
@@ -52,30 +89,74 @@ if ( projectionMatrix[ 2 ][ 3 ] != 0.0 ) {
 }
 gl_Position = projectionMatrix * mvPosition;
 `;
-  ShaderChunk.fog_pars_vertex = /* glsl */ `
+  ShaderChunk.fog_pars_vertex = `
 #ifdef USE_FOG
-  varying float vHazeDistance;
-  varying float vHazeAltitude;
+  varying vec3 vHazeOffset;
 #endif
 `;
-  ShaderChunk.fog_vertex = /* glsl */ `
+  ShaderChunk.fog_vertex = `
 #ifdef USE_FOG
-  vHazeDistance = length( mvPosition.xyz );
-  vHazeAltitude = fromCamera.y + cameraPosition.y;
+  vHazeOffset = fromCamera;
 #endif
 `;
-  ShaderChunk.fog_pars_fragment = /* glsl */ `
+  ShaderChunk.fog_pars_fragment = `
 #ifdef USE_FOG
-  varying float vHazeDistance;
-  varying float vHazeAltitude;
+  varying vec3 vHazeOffset;
   ${ATMOSPHERE_GLSL}
 #endif
 `;
   // Haze belongs before tone mapping, so it moves there from its usual place.
   ShaderChunk.fog_fragment = '';
-  ShaderChunk.tonemapping_fragment = /* glsl */ `
+  ShaderChunk.tonemapping_fragment = `
 #ifdef USE_FOG
-  gl_FragColor.rgb = applyHaze( gl_FragColor.rgb, hazeDepth( vHazeDistance, cameraPosition.y, vHazeAltitude ) );
+  gl_FragColor.rgb = applyHaze( gl_FragColor.rgb, vHazeOffset );
 #endif
 ${ShaderChunk.tonemapping_fragment}`;
+}
+
+export interface ShaderParts {
+  uniforms?: Record<string, IUniform>;
+  /** Declarations for the vertex shader; `varying`s must be repeated in `fragmentHead`. */
+  vertexHead?: string;
+  /** Runs when `transformed` holds the local position. */
+  vertexMain?: string;
+  fragmentHead?: string;
+  /** Changes `diffuseColor`. */
+  color?: string;
+  /** Adds to `totalEmissiveRadiance`; may use variables declared in `color`. */
+  emissive?: string;
+}
+
+/**
+ * A matte material that takes part in the shared light and air. Shader parts can
+ * use everything in `world` and `vWorld`, the position on the flat game map.
+ * The key must be unique for each combination of parts.
+ */
+export function worldMaterial(
+  key: string,
+  parameters: MeshLambertMaterialParameters,
+  parts: ShaderParts = {},
+): MeshLambertMaterial {
+  const material = new MeshLambertMaterial(parameters);
+  material.customProgramCacheKey = () => key;
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, world, parts.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;\n${parts.vertexHead ?? ''}`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        ${parts.vertexMain ?? ''}
+        vec4 onMap = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          onMap = instanceMatrix * onMap;
+        #endif
+        vWorld = (modelMatrix * onMap).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;\n${parts.fragmentHead ?? ''}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${parts.color ?? ''}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${parts.emissive ?? ''}`);
+  };
+  return material;
 }

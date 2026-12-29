@@ -15,6 +15,17 @@
       <h1>Shield City</h1>
       <nav id="levels" aria-label="Zoom level"></nav>
       <div id="time" role="group" aria-label="Game speed"></div>
+      <div id="top">
+        <div id="day" class="choice" role="group" aria-label="Time of day"></div>
+        <div id="weather" class="choice" role="group" aria-label="Weather"></div>
+        <button id="settings-open" aria-expanded="false" aria-controls="settings">Settings</button>
+      </div>
+      <section id="settings" aria-label="Graphics settings" hidden>
+        <h2>Graphics</h2>
+        <p>Turn effects off if the game runs slowly.</p>
+        <div id="options"></div>
+        <div id="presets"></div>
+      </section>
       <p id="help">
         <span><b>Drag</b> move</span><span><b>Scroll</b> zoom</span><span><b>Right-drag</b> look around</span>
         <button id="help-close" aria-label="Hide help">Got it</button>

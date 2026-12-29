@@ -4,14 +4,21 @@ import {
   Color,
   DynamicDrawUsage,
   Float32BufferAttribute,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
   InstancedMesh,
-  MeshLambertMaterial,
+  Points,
+  ShaderMaterial,
+  AdditiveBlending,
   Vector3,
   type Camera,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { smoothstep } from '../sim/noise';
 import type { Traffic } from '../sim/traffic';
+import { CARRIAGE_LENGTH, type Trains } from '../sim/trains';
+import { world, worldMaterial } from './atmosphere';
+import { pointScale } from './lights';
 
 /** Vehicles are drawn up to this distance; less near the ground, where they are soon too small to see. */
 const RANGE = 4000;
@@ -21,16 +28,30 @@ const PAINT = [0xf2f2f0, 0xd9dadb, 0x9a9da1, 0x33363b, 0x1d1f22, 0x8f2320, 0x274
 );
 const CARGO = [0xe9e9e6, 0xd8c9a4, 0x8ba3b8, 0xc05a38].map((c) => new Color(c));
 
-type Part = [length: number, height: number, width: number, x: number, y: number, shade: number];
+/** The last value marks lamps and windows: 1 shines white, 2 red, 3 warm. */
+type Part = [length: number, height: number, width: number, x: number, y: number, shade: number, lamp?: number];
+
+const vehicleMaterial = () =>
+  worldMaterial('vehicle', { vertexColors: true }, {
+    vertexHead: 'attribute float aLamp;\nvarying float vLamp;',
+    vertexMain: 'vLamp = aLamp;',
+    fragmentHead: 'varying float vLamp;',
+    emissive: /* glsl */ `
+      totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.6, 0.3) * 0.22 * uNight;
+      if (vLamp > 2.5) totalEmissiveRadiance += vec3(1.0, 0.82, 0.55) * 0.9 * uNight;
+      else if (vLamp > 1.5) totalEmissiveRadiance += vec3(2.0, 0.08, 0.04) * uNight;
+      else if (vLamp > 0.5) totalEmissiveRadiance += vec3(2.4, 2.1, 1.6) * uNight;`,
+  });
 
 /** Vehicles point along +x. A shade of 1 takes the paint colour; lower values stay dark. */
 function assemble(parts: Part[]): BufferGeometry {
   return mergeGeometries(
-    parts.map(([length, height, width, x, y, shade]) => {
+    parts.map(([length, height, width, x, y, shade, lamp = 0]) => {
       const box = new BoxGeometry(length, height, width).translate(x, y, 0);
       box.deleteAttribute('uv');
       const n = box.getAttribute('position').count;
       box.setAttribute('color', new Float32BufferAttribute(new Array(n * 3).fill(shade), 3));
+      box.setAttribute('aLamp', new Float32BufferAttribute(new Array(n).fill(lamp), 1));
       return box;
     }),
   );
@@ -42,6 +63,8 @@ const CAR: Part[] = [
   [1.7, 0.08, 1.5, -0.25, 1.5, 1],
   [0.7, 0.66, 1.88, 1.35, 0.33, 0.05],
   [0.7, 0.66, 1.88, -1.4, 0.33, 0.05],
+  [0.06, 0.16, 1.6, 2.2, 0.72, 0.8, 1],
+  [0.06, 0.14, 1.6, -2.2, 0.78, 0.3, 2],
 ];
 const TRUCK: Part[] = [
   [6.4, 2.5, 2.4, -1.3, 2.05, 1],
@@ -50,6 +73,15 @@ const TRUCK: Part[] = [
   [9.0, 0.35, 2.1, 0, 0.7, 0.1],
   [0.95, 0.95, 2.45, 3.0, 0.48, 0.05],
   [1.9, 0.95, 2.45, -2.9, 0.48, 0.05],
+  [0.08, 0.2, 2.0, 4.17, 0.85, 0.8, 1],
+  [0.08, 0.2, 2.2, -4.52, 0.85, 0.3, 2],
+];
+const CARRIAGE: Part[] = [
+  [CARRIAGE_LENGTH, 2.9, 2.9, 0, 2.35, 1],
+  [CARRIAGE_LENGTH - 1.6, 0.95, 2.96, 0, 2.75, 0.08, 3],
+  [CARRIAGE_LENGTH, 0.4, 2.98, 0, 1.35, 0.35],
+  [CARRIAGE_LENGTH - 3, 0.3, 2.0, 0, 3.9, 0.6],
+  [CARRIAGE_LENGTH - 2, 0.8, 2.2, 0, 0.6, 0.08],
 ];
 
 export class VehicleView {
@@ -57,7 +89,7 @@ export class VehicleView {
   private readonly forward = new Vector3();
 
   constructor(private readonly traffic: Traffic) {
-    const material = new MeshLambertMaterial({ vertexColors: true });
+    const material = vehicleMaterial();
     this.meshes = [CAR, TRUCK].map((parts) => {
       const mesh = new InstancedMesh(assemble(parts), material, traffic.count);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -129,5 +161,106 @@ export class VehicleView {
         attribute.needsUpdate = true;
       }
     });
+  }
+}
+
+/** All trains, drawn between their last two positions. */
+export class TrainView {
+  readonly mesh: InstancedMesh;
+
+  constructor(private readonly trains: Trains) {
+    this.mesh = new InstancedMesh(assemble(CARRIAGE), vehicleMaterial(), trains.count);
+    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < trains.count; i++) this.mesh.setColorAt(i, new Color(i % 8 === 0 || i % 8 === 7 ? 0x3b6ea8 : 0xe8eaec));
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+  }
+
+  update(distance: number, blend: number): void {
+    this.mesh.visible = distance < 9000;
+    if (!this.mesh.visible) return;
+    const { state, previous, count } = this.trains;
+    const m = this.mesh.instanceMatrix.array;
+    for (let i = 0; i < count; i++) {
+      const o = i * 4;
+      // A train that starts again at the other end of the line must not sweep across the map.
+      const jumped = Math.abs(state[o + 2] - previous[o + 2]) > 50;
+      const at = (k: number) => (jumped ? state[o + k] : previous[o + k] + (state[o + k] - previous[o + k]) * blend);
+      const cos = Math.cos(state[o + 3]);
+      const sin = Math.sin(state[o + 3]);
+      m.set([cos, 0, -sin, 0, 0, 1, 0, 0, sin, 0, cos, 0, at(0), at(1) + 0.1, at(2), 1], i * 16);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/**
+ * Headlights and tail lights of every vehicle as points. The graphics card moves
+ * them, so the whole city's traffic stays visible from far away at little cost.
+ */
+export class TrafficLights {
+  readonly points: Points;
+  private readonly attributes: InstancedBufferAttribute[];
+  private readonly blend = { value: 0 };
+  private readonly spread = { value: 1 };
+  private lastTime = -1;
+
+  constructor(traffic: Traffic) {
+    const geometry = new InstancedBufferGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute([1, 0, 0, -1, 0, 0], 3));
+    this.attributes = [traffic.previous, traffic.state].map((a) =>
+      new InstancedBufferAttribute(a, 4).setUsage(DynamicDrawUsage) as InstancedBufferAttribute,
+    );
+    geometry.setAttribute('aFrom', this.attributes[0]);
+    geometry.setAttribute('aTo', this.attributes[1]);
+    geometry.instanceCount = traffic.count;
+    const material = new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      uniforms: { ...world, uPointScale: pointScale, uBlend: this.blend, uSpread: this.spread },
+      vertexShader: /* glsl */ `
+        attribute vec4 aFrom, aTo;
+        uniform float uPointScale, uBlend, uNight, uHaze, uSpread;
+        varying vec3 vColor;
+        void main() {
+          vec3 heading = vec3(cos(aTo.w), 0.0, -sin(aTo.w));
+          vec3 transformed = mix(aFrom.xyz, aTo.xyz, uBlend) + heading * position.x * 2.4 * uSpread + vec3(0.0, 0.8 * uSpread, 0.0);
+          #include <project_vertex>
+          float distance = length(mvPosition.xyz);
+          float facing = dot(normalize(-fromCamera), heading) * position.x;
+          float beam = smoothstep(-0.15, 0.7, facing);
+          float size = (position.x > 0.0 ? 2.6 : 1.7) * uPointScale / max(distance, 1.0);
+          float drawn = clamp(size, 1.6, 46.0);
+          float clear = exp(-distance * uHaze / 46000.0) * (1.0 - smoothstep(9000.0, 26000.0, distance));
+          float strength = beam * min(1.0, size * size / (drawn * drawn) + 0.22) * clear * uNight;
+          vColor = (position.x > 0.0 ? vec3(1.3, 1.15, 0.9) : vec3(1.3, 0.08, 0.04)) * strength;
+          gl_PointSize = drawn;
+          if (strength < 0.003) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vColor;
+        void main() {
+          float r = length(gl_PointCoord - 0.5) * 2.0;
+          float halo = smoothstep(1.0, 0.0, r);
+          gl_FragColor = vec4(vColor * (halo * halo * 0.6 + smoothstep(0.5, 0.15, r)), 1.0);
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.points = new Points(geometry, material);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 6;
+  }
+
+  update(distance: number, blend: number, time: number, night: number): void {
+    this.points.visible = night > 0.02 && distance < 26_000;
+    if (!this.points.visible) return;
+    this.blend.value = blend;
+    // Vehicles are drawn larger from afar; see VehicleView.
+    this.spread.value = 1 + 1.1 * smoothstep(500, 2600, distance);
+    if (time === this.lastTime) return;
+    this.lastTime = time;
+    for (const attribute of this.attributes) attribute.needsUpdate = true;
   }
 }

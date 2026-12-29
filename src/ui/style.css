@@ -50,6 +50,29 @@ h1 {
 #time button:hover { background: rgb(255 255 255 / 10%); }
 #time button[aria-pressed='true'] { background: var(--accent); color: #17130a; }
 
+#top { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
+.choice, #settings-open {
+  display: flex; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 6px;
+}
+.choice button, #settings-open { height: 34px; padding: 0 11px; align-items: center; }
+.choice button:hover, #settings-open:hover { background: rgb(255 255 255 / 10%); }
+.choice button[aria-pressed='true'], #settings-open[aria-expanded='true'] { background: var(--accent); color: #17130a; }
+
+#settings {
+  position: absolute; right: 164px; top: 62px; width: 300px; max-height: calc(100% - 140px); overflow: auto;
+  padding: 14px 16px 16px; pointer-events: auto;
+  background: rgb(11 16 22 / 90%); border: 1px solid var(--edge); border-radius: 6px;
+}
+#settings h2 { font-size: 16px; font-weight: 600; }
+#settings p { color: var(--dim); margin-bottom: 8px; }
+#settings label { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; cursor: pointer; }
+#settings input { accent-color: var(--accent); width: 16px; height: 16px; flex: none; translate: 0 3px; }
+#settings small { display: block; color: var(--dim); font-size: 12px; }
+#presets { display: flex; gap: 8px; margin-top: 10px; }
+#presets button { flex: 1; height: 32px; border-radius: 4px; background: rgb(255 255 255 / 12%); }
+#presets button:hover { background: rgb(255 255 255 / 22%); }
+
 #help {
   position: absolute; left: 20px; bottom: 18px; display: flex; align-items: center; gap: 16px;
   height: 38px; padding: 0 6px 0 14px; color: var(--dim);
@@ -71,6 +94,9 @@ h1 {
 #loading.done { opacity: 0; pointer-events: none; }
 
 @media (max-width: 900px) {
+  #top { left: 16px; top: 50px; right: 16px; flex-wrap: wrap; }
+  #settings { right: 16px; top: 138px; }
+  #stats { top: 140px; }
   #help { bottom: 66px; }
 }
 @media (max-width: 560px) {
