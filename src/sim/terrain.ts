@@ -40,6 +40,9 @@ export function distanceToRiver(x: number, z: number): number {
 export const inRiverPark = (x: number, z: number) =>
   distanceToRiver(x, z) < (x > 0 && x < 3500 ? 290 : 95);
 
+/** The coast without its small bays, for roads that follow it. */
+export const smoothCoastX = (z: number) => COAST.at(z);
+
 /** Land lies east of this x. */
 export function coastX(z: number): number {
   const far = smoothstep(18_000, 50_000, Math.abs(z));

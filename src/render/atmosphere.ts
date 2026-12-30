@@ -26,6 +26,8 @@ export const world = {
   uCloud: { value: 0 },
   uWet: { value: 0 },
   uTime: { value: 0 },
+  /** Position of the camera, also while shadows are drawn. */
+  uEye: { value: new Vector3() },
 };
 
 const glsl = (v: number) => v.toExponential(8);

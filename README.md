@@ -1,8 +1,8 @@
 # Shield City
 
 A 3D browser game about defending a city from waves of aerial threats. The city resembles Tel Aviv
-and its neighbours. It is developed in phases; **phases 1 and 1.5** are done: the world, the camera,
-and the look of the city by day and night.
+and its neighbours. It is developed in phases; **phase 1** is done: the world, the camera, and
+the look of the city by day and night.
 
 ## Run it
 
@@ -40,6 +40,10 @@ Time of day and weather belong to the simulation, because they will affect the d
 
 ## Graphics settings
 
+Small things such as people, parked cars and shop signs exist only near the camera. `nearField.ts`
+creates them area by area, always the same for the same place, and `streetLife.ts` decides what goes
+where. They are decoration: the simulation does not know about them.
+
 Every effect that can slow the game down has a checkbox in the settings window, and the choice is
 remembered. When adding a costly effect, add its option to `src/settings.ts` and to `OPTIONS` in
 `src/ui/hud.ts` in the same change.
@@ -61,6 +65,7 @@ curve and share the light, haze and night lighting that `environment.ts` control
 
 1. **World and camera**: terrain, city, traffic, street-to-space zoom
    - 1.5 **Tel Aviv**: real layout, landmarks, day, sunset and night, weather, graphics settings
+   - 1.6 **Close up**: street life, shops, richer walls, leafy trees, longer highways
 2. First intercept: one rocket type, one battery, radar, building damage
 3. Playable game: waves, money, building, repairs, ammunition, moving batteries
 4. Low and medium layers: drones, cruise missiles, guns, lasers, helicopters, enemy scouts

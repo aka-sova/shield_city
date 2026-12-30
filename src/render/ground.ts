@@ -19,7 +19,8 @@ import {
   type Terrain,
   urbanFraction,
 } from '../sim/terrain';
-import { JAFFA_HILL, LANDMARKS } from '../sim/world';
+import { highwayX } from '../sim/roads';
+import { fromLatLon, JAFFA_HILL, LANDMARKS } from '../sim/world';
 import { world, worldMaterial } from './atmosphere';
 
 const SAND = new Color(0xd2bb8c);
@@ -32,7 +33,6 @@ const ROCK = new Color(0x84786a);
 const SNOW = new Color(0xe9edf0);
 const URBAN = new Color(0x908b7c);
 const PARK = new Color(0x5f7a3a);
-const STONE = new Color(0xa89472);
 const SEABED = new Color(0x6d7a68);
 
 function gridGeometry(terrain: Terrain, height: (i: number) => number, keep?: (i: number) => boolean) {
@@ -92,8 +92,6 @@ export function createTerrainMesh(terrain: Terrain, noise: Texture): Mesh {
       const { powerStation } = LANDMARKS;
       const grounds = Math.hypot(x - powerStation.x, z - powerStation.z) / (powerStation.clear + 90);
       if (h > 3.5) c.lerp(PARK, 1 - smoothstep(0.75, 1, grounds));
-      const hill = Math.hypot(x - JAFFA_HILL.x, z - JAFFA_HILL.z);
-      if (h > 2) c.lerp(STONE, 1 - smoothstep(JAFFA_HILL.radius, JAFFA_HILL.radius + 120, hill));
       c.toArray(colors, i * 3);
       const lowland = h > 4.5 ? (1 - smoothstep(120, 300, h)) * (1 - smoothstep(0.004, 0.03, steep)) : 0;
       farmland[i] =
@@ -259,6 +257,145 @@ export function createRiver(terrain: Terrain, noise: Texture): Mesh {
   material.polygonOffsetFactor = 1.5;
   material.polygonOffsetUnits = 4;
   const mesh = new Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/** Paved yards and gardens around places that have no city blocks. */
+export function createGrounds(terrain: Terrain, noise: Texture): Mesh {
+  const position: number[] = [];
+  const place: number[] = [];
+  const index: number[] = [];
+  const RINGS = 26;
+  const SECTORS = 72;
+  const { powerStation } = LANDMARKS;
+  const places = [
+    { ...JAFFA_HILL, radius: JAFFA_HILL.radius + 175, kind: 0 },
+    { x: powerStation.x, z: powerStation.z, radius: powerStation.clear + 130, kind: 1 },
+  ];
+  for (const { x, z, radius, kind } of places) {
+    const first = position.length / 3;
+    for (let ring = 0; ring <= RINGS; ring++) {
+      for (let sector = 0; sector <= SECTORS; sector++) {
+        const angle = (sector / SECTORS) * Math.PI * 2;
+        const wobble = 1 + 0.12 * Math.sin(angle * 3 + kind) + 0.07 * Math.sin(angle * 7 + 1);
+        const r = (ring / RINGS) * radius * wobble;
+        const px = x + Math.cos(angle) * r;
+        const pz = z + Math.sin(angle) * r;
+        const y = terrain.heightAt(px, pz);
+        position.push(px, y + 0.03, pz);
+        // Fades out at the edge, on the beach and at the water.
+        const shore = (px - coastX(pz) - 55) / 45;
+        place.push(kind, clamp(Math.min((RINGS - ring) / 4, shore), 0, 1), r);
+        if (ring === RINGS || sector === SECTORS) continue;
+        const i = first + ring * (SECTORS + 1) + sector;
+        const j = i + SECTORS + 1;
+        index.push(i, i + 1, j, j, i + 1, j + 1);
+      }
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
+  geometry.setAttribute('aPlace', new Float32BufferAttribute(place, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  const mesh = new Mesh(
+    geometry,
+    worldMaterial(
+      'grounds',
+      { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4 },
+      {
+        uniforms: { uNoise: { value: noise } },
+        vertexHead: 'attribute vec3 aPlace;\nvarying vec3 vPlace;',
+        vertexMain: 'vPlace = aPlace;',
+        fragmentHead: 'uniform sampler2D uNoise;\nvarying vec3 vPlace;',
+        color: /* glsl */ `
+          vec2 ground = vWorld.xz;
+          float large = texture2D(uNoise, ground / 260.0).b;
+          float fine = texture2D(uNoise, ground / 31.0).b;
+          vec3 grass = vec3(0.115, 0.185, 0.05) * (0.7 + 0.7 * fine);
+          vec3 paving;
+          float green;
+          if (vPlace.x < 0.5) {
+            // Worn limestone lanes, with gardens mostly on the outer slopes.
+            vec2 slab = fract(ground / 1.6);
+            float joint = smoothstep(0.0, 0.05, min(min(slab.x, 1.0 - slab.x), min(slab.y, 1.0 - slab.y)));
+            joint = mix(joint, 1.0, smoothstep(0.1, 0.4, fwidth(ground.x) + fwidth(ground.y)));
+            paving = vec3(0.46, 0.37, 0.25) * (0.72 + 0.5 * fine) * (0.8 + 0.2 * joint);
+            green = smoothstep(0.50, 0.56, large + (vPlace.z - 260.0) / 900.0);
+          } else {
+            paving = vec3(0.27, 0.26, 0.245) * (0.8 + 0.4 * fine);
+            green = smoothstep(105.0, 110.0, vPlace.z + (large - 0.5) * 40.0);
+          }
+          diffuseColor.rgb = mix(paving, grass, green) * (1.0 - 0.3 * uWet);
+          diffuseColor.a = vPlace.y;`,
+        emissive: /* glsl */ `
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.62, 0.32) * (0.12 + 0.5 * smoothstep(0.45, 0.65, fine)) * (1.0 - 0.75 * green) * uNight;`,
+      },
+    ),
+  );
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -5;
+  return mesh;
+}
+
+/** Main roads from the edge of the detailed map to Haifa, Beersheba and Jerusalem. */
+export function createDistantRoads(terrain: Terrain, railway: [number, number][]): Mesh {
+  const north = railway[0];
+  const south = railway[railway.length - 1];
+  const lines: [number, number][][] = [
+    Array.from({ length: 540 }, (_, i): [number, number] => {
+      const z = north[1] - i * 100;
+      return [highwayX(north[0], north[1], z), z];
+    }),
+    Array.from({ length: 640 }, (_, i): [number, number] => {
+      const z = south[1] + i * 100;
+      // Turns inland to Beersheba, while the coast continues to the west.
+      const t = smoothstep(0, 1, i / 639);
+      const coastal = highwayX(south[0], south[1], z);
+      return [coastal + (fromLatLon(31.25, 34.79)[0] - coastal) * t, z];
+    }),
+  ];
+  // To Jerusalem, starting from the highway south of Holon.
+  const start = railway.reduce((best, p) => (Math.abs(p[1] - 9300) < Math.abs(best[1] - 9300) ? p : best));
+  const end = fromLatLon(31.79, 35.2);
+  lines.push(
+    Array.from({ length: 520 }, (_, i): [number, number] => {
+      const t = i / 519;
+      const bend = Math.sin(t * Math.PI);
+      return [start[0] + (end[0] - start[0]) * t + 1500 * bend * Math.sin(t * 9), start[1] + (end[1] - start[1]) * t - 2200 * bend];
+    }),
+  );
+  const position: number[] = [];
+  const index: number[] = [];
+  for (const line of lines) {
+    line.forEach(([x, z], i) => {
+      const [ax, az] = line[Math.max(0, i - 1)];
+      const [bx, bz] = line[Math.min(line.length - 1, i + 1)];
+      const length = Math.hypot(bx - ax, bz - az);
+      for (const side of [-19, 19]) {
+        const px = x - ((bz - az) / length) * side;
+        const pz = z + ((bx - ax) / length) * side;
+        position.push(px, terrain.heightAt(px, pz) + 0.25, pz);
+      }
+      if (i === 0) return;
+      const n = position.length / 3;
+      index.push(n - 4, n - 3, n - 2, n - 2, n - 3, n - 1);
+    });
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geometry.setIndex(index);
+  const mesh = new Mesh(
+    geometry,
+    worldMaterial(
+      'distant-road',
+      { color: 0x63625f, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 },
+      { emissive: 'totalEmissiveRadiance += vec3(0.42, 0.24, 0.11) * uNight;' },
+    ),
+  );
   mesh.frustumCulled = false;
   return mesh;
 }

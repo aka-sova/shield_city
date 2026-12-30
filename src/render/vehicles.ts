@@ -23,7 +23,7 @@ import { pointScale } from './lights';
 /** Vehicles are drawn up to this distance; less near the ground, where they are soon too small to see. */
 const RANGE = 4000;
 
-const PAINT = [0xf2f2f0, 0xd9dadb, 0x9a9da1, 0x33363b, 0x1d1f22, 0x8f2320, 0x27476e, 0xb9ab8c, 0x2f5a46].map(
+export const PAINT = [0xf2f2f0, 0xd9dadb, 0x9a9da1, 0x33363b, 0x1d1f22, 0x8f2320, 0x27476e, 0xb9ab8c, 0x2f5a46].map(
   (c) => new Color(c),
 );
 const CARGO = [0xe9e9e6, 0xd8c9a4, 0x8ba3b8, 0xc05a38].map((c) => new Color(c));
@@ -31,7 +31,7 @@ const CARGO = [0xe9e9e6, 0xd8c9a4, 0x8ba3b8, 0xc05a38].map((c) => new Color(c));
 /** The last value marks lamps and windows: 1 shines white, 2 red, 3 warm. */
 type Part = [length: number, height: number, width: number, x: number, y: number, shade: number, lamp?: number];
 
-const vehicleMaterial = () =>
+export const vehicleMaterial = () =>
   worldMaterial('vehicle', { vertexColors: true }, {
     vertexHead: 'attribute float aLamp;\nvarying float vLamp;',
     vertexMain: 'vLamp = aLamp;',
@@ -76,6 +76,16 @@ const TRUCK: Part[] = [
   [0.08, 0.2, 2.0, 4.17, 0.85, 0.8, 1],
   [0.08, 0.2, 2.2, -4.52, 0.85, 0.3, 2],
 ];
+const BUS: Part[] = [
+  [10.4, 2.5, 2.5, 0, 1.75, 1],
+  [9.6, 0.95, 2.56, -0.1, 2.15, 0.06, 3],
+  [0.1, 1.5, 2.2, 5.2, 1.95, 0.06],
+  [6.5, 0.3, 1.8, -1, 3.1, 0.7],
+  [1, 0.95, 2.56, 3.2, 0.48, 0.05],
+  [1, 0.95, 2.56, -3.2, 0.48, 0.05],
+  [0.08, 0.2, 2.1, 5.24, 0.8, 0.8, 1],
+  [0.08, 0.2, 2.1, -5.24, 0.9, 0.3, 2],
+];
 const CARRIAGE: Part[] = [
   [CARRIAGE_LENGTH, 2.9, 2.9, 0, 2.35, 1],
   [CARRIAGE_LENGTH - 1.6, 0.95, 2.96, 0, 2.75, 0.08, 3],
@@ -84,13 +94,18 @@ const CARRIAGE: Part[] = [
   [CARRIAGE_LENGTH - 2, 0.8, 2.2, 0, 0.6, 0.08],
 ];
 
+/** The same car, with its lamps off. */
+export const parkedCarGeometry = () => assemble(CAR.map((p) => p.slice(0, 6) as Part));
+
+const BUSES = [0x3f8f4f, 0xe8e9e6, 0x2f7fa8].map((c) => new Color(c));
+
 export class VehicleView {
   readonly meshes: InstancedMesh[];
   private readonly forward = new Vector3();
 
   constructor(private readonly traffic: Traffic) {
     const material = vehicleMaterial();
-    this.meshes = [CAR, TRUCK].map((parts) => {
+    this.meshes = [CAR, TRUCK, BUS].map((parts) => {
       const mesh = new InstancedMesh(assemble(parts), material, traffic.count);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.setColorAt(0, PAINT[0]);
@@ -104,7 +119,7 @@ export class VehicleView {
 
   /** Draws the vehicles near the camera, `blend` of the way from the previous tick to the last. */
   update(camera: Camera, distance: number, blend: number): void {
-    const counts = [0, 0];
+    const counts = [0, 0, 0];
     const visible = distance < RANGE;
     if (visible) {
       const { state, previous, isTruck, tint, count } = this.traffic;
@@ -127,7 +142,8 @@ export class VehicleView {
         const heading = previous[i + 3] + turn * blend;
         const cos = Math.cos(heading) * size;
         const sin = Math.sin(heading) * size;
-        const kind = isTruck[v];
+        // Half of the long vehicles are buses.
+        const kind = isTruck[v] ? (tint[v] < 0.5 ? 1 : 2) : 0;
         const mesh = this.meshes[kind];
         const slot = counts[kind]++;
         const m = mesh.instanceMatrix.array;
@@ -148,8 +164,8 @@ export class VehicleView {
         m[o + 13] = y + 0.05;
         m[o + 14] = z;
         m[o + 15] = 1;
-        const palette = kind ? CARGO : PAINT;
-        palette[Math.floor(tint[v] * palette.length)].toArray(mesh.instanceColor!.array, slot * 3);
+        const palette = [PAINT, CARGO, BUSES][kind];
+        palette[Math.floor(tint[v] * (kind ? 97.3 : 1) * palette.length) % palette.length].toArray(mesh.instanceColor!.array, slot * 3);
       }
     }
     this.meshes.forEach((mesh, kind) => {

@@ -119,7 +119,8 @@ export function createRoadMesh(roads: RoadNetwork, terrain: Terrain): Mesh {
           float paint = 0.0;
           bool crossing = false;
           if (kind < 0.5) {
-            paint = line(across, 0.0, 0.16, px) * dash;
+            paint = line(across, 0.0, 0.16, px) * dash + line(across, 4.4, 0.12, px) * 0.6;
+            diffuseColor.rgb *= mix(1.0, 1.1, smoothstep(4.4, 4.5, across));
           } else if (kind < 1.5) {
             paint = line(across, 0.22, 0.14, px) + line(across, 4.2, 0.15, px) * dash;
             crossing = true;
@@ -165,7 +166,9 @@ export function createRoadMesh(roads: RoadNetwork, terrain: Terrain): Mesh {
           lamps = mix(pool, 0.42, smoothstep(10.0, 40.0, fwidth(vMore.x)));
         }`,
       emissive: /* glsl */ `
-        totalEmissiveRadiance += (diffuseColor.rgb * 0.85 + 0.02) * vec3(1.0, 0.58, 0.27) * (lamps * 1.5 + 0.1) * uNight;
+        totalEmissiveRadiance += (diffuseColor.rgb * 0.85 + 0.02) * vec3(1.0, 0.58, 0.27) * (lamps * 1.5 + 0.1) * uNight
+          // From orbit, single points of light replace the even glow of the ground.
+          * (1.0 - 0.72 * smoothstep(22000.0, 60000.0, distance(vWorld, cameraPosition)));
         // Wet asphalt mirrors the sky.
         vec3 toRoad = normalize(vWorld - cameraPosition);
         float shine = pow(1.0 - max(-toRoad.y, 0.0), 4.0);
@@ -269,7 +272,8 @@ export function createBlockMesh(city: City, terrain: Terrain, noise: Texture): M
       color: 'diffuseColor.rgb *= (0.78 + 0.45 * texture2D(uNoise, vWorld.xz / 83.0).b) * (1.0 - 0.3 * uWet);',
       emissive: /* glsl */ `
         float lampLight = smoothstep(0.3, 0.75, texture2D(uNoise, vWorld.xz / 310.0).b);
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.60, 0.30) * (0.10 + 0.28 * lampLight) * uNight;`,
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.60, 0.30) * (0.10 + 0.28 * lampLight) * uNight
+          * (1.0 - 0.9 * smoothstep(22000.0, 60000.0, distance(vWorld, cameraPosition)));`,
     },
   );
   const mesh = new Mesh(geometry, material);

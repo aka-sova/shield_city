@@ -2,13 +2,13 @@ import {
   BoxGeometry,
   BufferGeometry,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   Float32BufferAttribute,
   Group,
   IcosahedronGeometry,
   SphereGeometry,
   type Camera,
+  type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Building, City } from '../sim/city';
@@ -33,6 +33,7 @@ const random = (b: Building, n: number) => (b.tint * 97.31 * (n + 1) + n * 0.377
 function describe(buildings: Building[]) {
   const boxes: Instance[] = [];
   const rounds: Instance[] = [];
+  const curves: Instance[] = [];
   const prisms: Instance[] = [];
   const gables: Instance[] = [];
   const balconies: Instance[] = [];
@@ -105,23 +106,54 @@ function describe(buildings: Building[]) {
         const wall = shaded(WHITE_CITY);
         const modern = r < 0.3;
         const style = modern ? FACADE.ribbon : FACADE.apartment;
-        boxes.push(part(0, 0, 0, [b.width, b.height, b.depth], wall, [style, b.tint, light, 0]));
+        const facade = (base = 0): Instance['style'] => [style, b.tint, light, base];
+        const form = random(b, 6);
+        let balconyShift = (random(b, 3) - 0.5) * 0.3 * b.width;
+        let roofX = 1;
+        if (form < 0.09 && b.width > b.depth * 0.95) {
+          // One rounded end, typical of the White City.
+          const end = b.depth * 0.98;
+          const round: Instance['style'] = [FACADE.ribbon, b.tint, light, 0];
+          boxes.push(part(-end / 4, 0, 0, [b.width - end / 2, b.height, b.depth], wall, round));
+          curves.push(part((b.width - end) / 2, 0, 0, [end, b.height, end], wall, round));
+          balconyShift = -b.width * 0.2;
+          roofX = 0.5;
+        } else if (form < 0.3 && b.height > 9) {
+          // L-shaped, with a lower wing.
+          const wing = b.height - 3.2 * (random(b, 7) < 0.5 ? 1 : 0);
+          boxes.push(
+            part(-b.width * 0.225, 0, 0, [b.width * 0.55, b.height, b.depth], wall, facade()),
+            part(b.width * 0.275, (r - 0.5) * b.depth * 0.4, 0, [b.width * 0.45, wing, b.depth * 0.6], wall, facade()),
+          );
+          balconyShift = -b.width * 0.22;
+          roofX = 0.4;
+        } else if (form < 0.5 && b.height > 12) {
+          // The top floor stands back behind a terrace.
+          const top = 3.2;
+          boxes.push(
+            part(0, 0, 0, [b.width, b.height - top, b.depth], wall, facade()),
+            part(0, 0, b.height - top, [b.width * 0.74, top, b.depth * 0.7], wall, [FACADE.ribbon, b.tint, light, 6.4]),
+          );
+          roofX = 0.5;
+        } else {
+          boxes.push(part(0, 0, 0, [b.width, b.height, b.depth], wall, facade()));
+        }
         rooftops.push(
-          part((r - 0.5) * b.width * 0.5, (b.tint - 0.5) * b.depth * 0.4, b.height, [4.6, 2.6, 3.8], wall, plain()),
+          part((r - 0.5) * b.width * 0.5 * roofX - (1 - roofX) * b.width * 0.12, (b.tint - 0.5) * b.depth * 0.3, b.height, [4.6, 2.6, 3.8], wall, plain()),
         );
         const side = random(b, 2) < 0.5 ? 1 : -1;
-        const shift = (random(b, 3) - 0.5) * 0.3 * b.width;
+        const shift = balconyShift;
         const band: Instance['style'] = [FACADE.ribbon, b.tint, light, 3.4];
         if (b.height > 6) {
           const depth = 2.6;
-          const height = b.height - 4.2;
+          const height = b.height - (form >= 0.3 && form < 0.5 && b.height > 12 ? 7.4 : 4.2);
           balconies.push(part(shift, (side * b.depth) / 2, 3.4, [b.width * 0.42, height, depth], wall, band));
-          if (r > 0.55) balconies.push(part(-shift, (-side * b.depth) / 2, 3.4, [b.width * 0.3, height, depth], wall, band));
+          if (r > 0.55 && form >= 0.3) balconies.push(part(-shift, (-side * b.depth) / 2, 3.4, [b.width * 0.3, height, depth], wall, band));
         }
         // Solar water heaters stand on almost every roof.
         const count = 1 + Math.floor(random(b, 4) * 3.99);
         for (let i = 0; i < count; i++) {
-          const along = (((i + 0.7) / (count + 0.4)) - 0.5) * b.width * 0.85;
+          const along = (((i + 0.7) / (count + 0.4)) - 0.5) * b.width * 0.85 * roofX - (1 - roofX) * b.width * 0.2;
           heaters.push(part(along, -Math.sign(b.tint - 0.5) * b.depth * 0.28, b.height, [1, 1, 1], pick(WHITE_CITY, 0)));
         }
       }
@@ -175,7 +207,7 @@ function describe(buildings: Building[]) {
       }
     }
   }
-  return { boxes, rounds, prisms, gables, balconies, rooftops, heaters, domes, beacons };
+  return { boxes, rounds, curves, prisms, gables, balconies, rooftops, heaters, domes, beacons };
 }
 
 /** A gable roof of unit size, with its base at y = 0. */
@@ -214,13 +246,77 @@ const heaterGeometry = () =>
     [new BoxGeometry(1.5, 1.3, 0.08).translate(0, 0.65, -0.5), 0.35, 0.35, 0.35],
   ]);
 
+/**
+ * A leafy crown of several uneven balls. Its normals point away from the middle of
+ * the crown, so the light falls softly over it, and lower leaves are darker.
+ */
+function leafyGeometry(): BufferGeometry {
+  const crown = (x: number, y: number, z: number, radius: number, seed: number): BufferGeometry => {
+    const ball = new IcosahedronGeometry(radius, 1);
+    const p = ball.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      const [px, py, pz] = [p.getX(i), p.getY(i), p.getZ(i)];
+      const bump = 1 + 0.17 * Math.sin(px * 23 + seed) * Math.sin(py * 19 + seed * 2) + 0.12 * Math.sin(pz * 27 + seed * 3);
+      p.setXYZ(i, px * bump + x, py * bump * 0.86 + y, pz * bump + z);
+    }
+    return ball;
+  };
+  const balls = [
+    crown(0, 0.7, 0, 0.27, 1),
+    crown(0.2, 0.58, 0.08, 0.22, 2),
+    crown(-0.17, 0.6, 0.13, 0.22, 3),
+    crown(-0.03, 0.56, -0.2, 0.22, 4),
+  ];
+  const geometry = shadedShape([
+    ...balls.map((b): [BufferGeometry, number, number, number] => [b, 1, 1, 1]),
+    [new CylinderGeometry(0.022, 0.04, 0.5, 6, 1, true).translate(0, 0.25, 0), 0.62, 0.45, 0.36],
+  ]);
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  const color = geometry.getAttribute('color');
+  const leaves = position.count - 36;
+  for (let i = 0; i < leaves; i++) {
+    const [x, y, z] = [position.getX(i), position.getY(i) - 0.5, position.getZ(i)];
+    const length = Math.hypot(x, y, z);
+    normal.setXYZ(i, x / length, y / length, z / length);
+    const shade = 0.62 + 0.62 * Math.min(1, Math.max(0, (y + 0.12) / 0.5));
+    color.setXYZ(i, shade, shade, shade * 0.9);
+  }
+  return geometry;
+}
+
+/** Hides trees nearer or farther than a distance, tree by tree, and moves crowns in the wind. */
+const treeMaterial = (key: string, range: string, noise: Texture, isLeafy: boolean) =>
+  worldMaterial(key, { vertexColors: true }, {
+    uniforms: { uNoise: { value: noise } },
+    vertexHead: 'uniform vec3 uEye;\nuniform float uTime, uWet;\nvarying vec3 vLeaf;',
+    vertexMain: /* glsl */ `
+      vec3 root = instanceMatrix[3].xyz;
+      float away = distance(root, uEye);
+      transformed *= ${range};
+      vLeaf = position * vec3(1.0, 1.3, 1.0) + fract(root * 0.137);
+      float bend = position.y * position.y * (0.018 + 0.03 * uWet);
+      transformed.x += bend * (sin(uTime * 1.3 + root.x * 0.11 + root.z * 0.07) + 0.4 * sin(uTime * 3.1 + root.z * 0.5 + position.x * 7.0));
+      transformed.z += bend * 0.6 * sin(uTime * 1.7 + root.x * 0.3 + position.z * 5.0);`,
+    fragmentHead: 'uniform sampler2D uNoise;\nvarying vec3 vLeaf;',
+    color: isLeafy
+      ? /* glsl */ `
+      // Clumps of leaves in light and shade.
+      float leafA = texture2D(uNoise, vLeaf.xy * 1.9 + vLeaf.z * 0.7).b;
+      float leafB = texture2D(uNoise, vLeaf.zy * 5.3 + vLeaf.x * 1.1).b;
+      diffuseColor.rgb *= 0.30 + 0.62 * smoothstep(0.30, 0.66, leafA) + 0.75 * leafB;`
+      : '',
+    emissive: 'totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.6, 0.3) * 0.14 * uNight;',
+  });
+
 const treeGeometry = () =>
   shadedShape([
     [new IcosahedronGeometry(0.44, 0).translate(0, 0.62, 0), 1, 1, 1],
     [new CylinderGeometry(0.05, 0.07, 0.35, 5, 1, true).translate(0, 0.17, 0), 0.55, 0.42, 0.34],
   ]);
 
-/** Distance from which trees are drawn in the simplest shape. */
+/** Distances from which trees are drawn in a simpler shape, and in the simplest one. */
+const LEAFY = 260;
 const TREE_DETAIL = 850;
 
 /** A pyramid with six corners in all and no hidden sides. */
@@ -236,17 +332,29 @@ function bushGeometry(): BufferGeometry {
 }
 
 function palmGeometry(): BufferGeometry {
-  const fronds = Array.from({ length: 8 }, (_, i) =>
-    new ConeGeometry(0.07, 0.42, 3)
-      .scale(1, 1, 0.3)
-      .translate(0, 0.21, 0)
-      .rotateZ(-1.75 - (i % 2) * 0.25)
-      .rotateY((i * Math.PI) / 4)
-      .translate(0, 0.94, 0),
-  );
+  /** A drooping leaf made of three pieces, visible from both sides. */
+  const frond = (turn: number, lift: number): BufferGeometry => {
+    const points = [[0, 0, 0.012], [0.16, 0.07 + lift, 0.05], [0.32, 0.03 + lift, 0.045], [0.43, -0.1 + lift, 0.006]];
+    const position: number[] = [];
+    for (let i = 1; i < points.length; i++) {
+      const [x0, y0, w0] = points[i - 1];
+      const [x1, y1, w1] = points[i];
+      for (const side of [1, -1]) {
+        const [a, b] = [w0 * side, w1 * side];
+        const drop = 0.03;
+        position.push(x0, y0, 0, x0, y0 - drop, a, x1, y1, 0, x1, y1, 0, x0, y0 - drop, a, x1, y1 - drop, b);
+        position.push(x0, y0, 0, x1, y1, 0, x0, y0 - drop, a, x1, y1, 0, x1, y1 - drop, b, x0, y0 - drop, a);
+      }
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
+    geometry.computeVertexNormals();
+    return geometry.rotateY(turn).translate(0, 0.93, 0);
+  };
+  const fronds = Array.from({ length: 11 }, (_, i) => frond((i * Math.PI * 2) / 11, i % 2 ? 0.05 : -0.02));
   return shadedShape([
-    [new CylinderGeometry(0.02, 0.035, 0.94, 5, 1, true).translate(0, 0.47, 0), 1.3, 0.95, 0.75],
-    ...fronds.map((f): [BufferGeometry, number, number, number] => [f, 1, 1, 0.9]),
+    [new CylinderGeometry(0.018, 0.03, 0.94, 6, 1, true).translate(0, 0.47, 0), 1.3, 0.95, 0.75],
+    ...fronds.map((f): [BufferGeometry, number, number, number] => [f, 1, 1.05, 0.85]),
   ]);
 }
 
@@ -256,10 +364,10 @@ export interface CityView {
   update(camera: Camera, distance: number, graphics: GraphicsSettings): void;
 }
 
-export function createCityView(city: City): CityView {
+export function createCityView(city: City, noise: Texture): CityView {
   const parts = describe(city.buildings);
-  const flat = facadeMaterial('flat');
-  const round = facadeMaterial('round');
+  const flat = facadeMaterial('flat', noise);
+  const round = facadeMaterial('round', noise);
   const matte = worldMaterial('matte', {}, {
     // Lamps below light the underside of everything a little.
     emissive: 'totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.6, 0.3) * 0.06 * uNight;',
@@ -271,6 +379,7 @@ export function createCityView(city: City): CityView {
   // The fourth side of the box is its underside, which is never seen.
   const { array } = box.getIndex()!;
   box.setIndex([...array.slice(0, 18), ...array.slice(24)]);
+  const curve = new CylinderGeometry(0.5, 0.5, 1, 14).translate(0, 0.5, 0);
   const cylinder = new CylinderGeometry(0.5, 0.5, 1, 24).translate(0, 0.5, 0);
   const prism = new CylinderGeometry(0.577, 0.577, 1, 3).toNonIndexed().translate(0, 0.5, 0);
   prism.computeVertexNormals();
@@ -285,9 +394,18 @@ export function createCityView(city: City): CityView {
   const leafy = treeInstances.filter((_, i) => !city.trees[i].palm);
   const palms = treeInstances.filter((_, i) => city.trees[i].palm);
   const trees = [
-    new Chunks(leafy, treeGeometry(), shaded, { size: 500, far: TREE_DETAIL, shadowRange: TREE_DETAIL }),
+    new Chunks(leafy, leafyGeometry(), treeMaterial('tree-near', `step(away, ${LEAFY.toFixed(1)})`, noise, true), {
+      size: 250,
+      far: LEAFY + 180,
+      shadowRange: 0,
+    }),
+    new Chunks(leafy, treeGeometry(), treeMaterial('tree-middle', `step(${LEAFY.toFixed(1)}, away)`, noise, false), {
+      size: 500,
+      far: TREE_DETAIL,
+      shadowRange: TREE_DETAIL,
+    }),
     new Chunks(leafy, bushGeometry(), matte, { size: 500, near: TREE_DETAIL, far: 5200, shadowRange: 0 }),
-    new Chunks(palms, palmGeometry(), shaded, { size: 1300, far: 4000, shadowRange: 1300 }),
+    new Chunks(palms, palmGeometry(), treeMaterial('palm', '1.0', noise, false), { size: 1300, far: 4000, shadowRange: 1300 }),
   ];
   const details = [
     new Chunks(parts.balconies, box, flat, { size: 700, far: 2600, shadowRange: 900 }),
@@ -297,6 +415,7 @@ export function createCityView(city: City): CityView {
   const always = [
     new Chunks(parts.boxes, box, flat, { size: 1300 }),
     new Chunks(parts.rounds, cylinder, round, { size: 4000 }),
+    new Chunks(parts.curves, curve, round, { size: 1300 }),
     new Chunks(parts.prisms, prism, flat, { size: 4000 }),
     new Chunks(parts.gables, gableGeometry(), matte, { size: 1300, far: 26_000 }),
     new Chunks(parts.domes, dome, matte, { size: 4000, far: 12_000 }),

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { HIGHWAY_END } from '../src/sim/roads';
 import { Simulation } from '../src/sim/simulation';
 import { distanceToRiver, inland } from '../src/sim/terrain';
 import { Trains } from '../src/sim/trains';
@@ -52,6 +53,16 @@ describe('roads', () => {
 
   it('stay on land', () => {
     for (const n of sim.roads.nodes) expect(inland(n.x, n.z)).toBeGreaterThan(100);
+  });
+
+  it('carry the highway far past the neighbouring cities without gaps', () => {
+    const { nodes, edges, railway } = sim.roads;
+    const highway = edges.filter((e) => e.kind === 'ayalon');
+    for (const direction of [-1, 1]) {
+      expect(Math.max(...highway.map((e) => nodes[e.a].z * direction))).toBeGreaterThan(HIGHWAY_END - 400);
+    }
+    for (const e of highway) expect(e.length).toBeLessThan(400);
+    for (let i = 1; i < railway.length; i++) expect(railway[i][1]).toBeGreaterThan(railway[i - 1][1]);
   });
 
   it('cross the highway only on bridges', () => {
@@ -109,7 +120,7 @@ describe('trains', () => {
     for (let c = 0; c < trains.count; c++) {
       const [x, , z] = trains.state.subarray(c * 4, c * 4 + 3);
       const nearest = Math.min(...roads.railway.map(([rx, rz]) => Math.hypot(rx - x, rz - z)));
-      expect(nearest).toBeLessThan(80);
+      expect(nearest).toBeLessThan(100); // Points on the line are up to 170 m apart.
       expect(Math.hypot(x - start[c * 4], z - start[c * 4 + 2])).toBeGreaterThan(400);
     }
   });

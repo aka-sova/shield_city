@@ -19,13 +19,14 @@ import { createCityView, type CityView } from './buildings';
 import type { CameraRig } from './cameraRig';
 import { Environment } from './environment';
 import { Glow } from './glow';
-import { createPromenade, createRiver, createSea, createTerrainMesh } from './ground';
+import { createDistantRoads, createGrounds, createPromenade, createRiver, createSea, createTerrainMesh } from './ground';
 import type { Chunks } from './instances';
 import { createLandmarks, type Landmarks } from './landmarks';
 import { createLights, distantLights, lampLights, pointScale, streetLamps } from './lights';
 import { createNoiseTexture } from './noiseTexture';
 import { createClouds, createRain, createSky, type Rain } from './sky';
 import { createBlockMesh, createRoadMesh, createStreetFurniture } from './streets';
+import { createBoats, createStreetLife } from './streetLife';
 import { TrafficLights, TrainView, VehicleView } from './vehicles';
 
 const SHADOW_MAP = 2048;
@@ -48,6 +49,8 @@ export class WorldView {
   private readonly beacons: Points;
   private readonly distant: Points;
   private readonly furniture: Chunks[];
+  private readonly streetLife: ReturnType<typeof createStreetLife>;
+  private readonly boats = createBoats();
   private readonly landmarks: Landmarks;
   private readonly clouds: Mesh;
   private readonly rain: Rain;
@@ -79,7 +82,7 @@ export class WorldView {
 
     const noise = createNoiseTexture();
     this.clouds = createClouds(noise);
-    this.city = createCityView(sim.city);
+    this.city = createCityView(sim.city, noise);
     this.vehicles = new VehicleView(sim.traffic);
     this.trains = new TrainView(sim.trains);
     this.trafficLights = new TrafficLights(sim.traffic);
@@ -91,6 +94,7 @@ export class WorldView {
     this.beacons = createLights([...this.city.beacons, ...this.landmarks.beacons], 'blinking');
     this.distant = createLights(distantLights(sim));
     this.furniture = createStreetFurniture(sim.roads, sim.terrain, lamps);
+    this.streetLife = createStreetLife(sim, settings.graphics);
     const skyLight = new HemisphereLight();
     this.environment = new Environment(sim, this.sun, skyLight);
     this.scene.fog = new Fog(0);
@@ -100,6 +104,8 @@ export class WorldView {
       createSea(sim.terrain, noise),
       createRiver(sim.terrain, noise),
       createPromenade(sim.terrain),
+      createGrounds(sim.terrain, noise),
+      createDistantRoads(sim.terrain, sim.roads.railway),
       createBlockMesh(sim.city, sim.terrain, noise),
       createRoadMesh(sim.roads, sim.terrain),
       this.city.group,
@@ -111,6 +117,8 @@ export class WorldView {
       this.distant,
       ...this.furniture.map((f) => f.group),
       this.landmarks.group,
+      this.streetLife.group,
+      ...this.boats,
       this.clouds,
       this.rain.mesh,
       skyLight,
@@ -167,9 +175,12 @@ export class WorldView {
     this.environment.update(Math.min(dt, 0.1));
     const { night, rain, exposure, glow } = this.environment.now;
     world.uTime.value = sim.time + blend * TICK;
+    world.uEye.value.copy(camera.position);
     this.landmarks.update(world.uTime.value);
     this.city.update(camera, distance, graphics);
     for (const f of this.furniture) f.update(camera);
+    this.streetLife.update(camera);
+    for (const boats of this.boats) boats.visible = distance < 30_000;
     this.trains.update(distance, blend);
     this.trafficLights.update(distance, blend, sim.time, graphics.streetLights ? night : 0);
     this.rain.update(camera, graphics.raindrops ? rain : 0);

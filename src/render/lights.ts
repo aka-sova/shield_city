@@ -20,7 +20,7 @@ export interface Light {
   /** Size of the glow in metres. */
   size: number;
   color: [number, number, number];
-  /** Blinking lights: their moment in the cycle, 0 to 1. */
+  /** Blinking lights: their moment in the cycle, 0 to 1. A value of 2 is for lights seen only from far away. */
   phase?: number;
 }
 
@@ -51,7 +51,9 @@ export function lightMaterial(kind: LightKind): ShaderMaterial {
         float drawn = clamp(size, 1.7, 90.0);
         float clear = exp(-distance * uHaze / 46000.0 * clamp(1.0 - cameraPosition.y / 20000.0, 0.15, 1.0));
         float strength = min(1.0, size * size / (drawn * drawn) + 0.16) * clear * uNight;
-        ${kind === 'dense' ? 'float far = 7000.0 / max(distance, 7000.0); strength *= far;' : 'strength *= min(1.0, 14000.0 / distance + 0.12);'}
+        // Lights that stand for a whole neighbourhood are only for the view from far away.
+        if (aLight.y > 1.5) strength *= smoothstep(34000.0, 62000.0, distance);
+        ${kind === 'dense' ? 'float far = 7000.0 / max(distance, 7000.0); strength *= far * (1.0 - 0.94 * smoothstep(24000.0, 58000.0, distance));' : 'strength *= min(1.0, 14000.0 / distance + 0.12);'}
         ${kind === 'blinking' ? 'strength *= smoothstep(-0.2, 0.5, sin(uTime * 2.4 + aLight.y * 6.283));' : ''}
         vColor = aColor * strength;
         gl_PointSize = drawn;
@@ -141,7 +143,7 @@ export function lampLights(lamps: Lamp[]): Light[] {
 }
 
 /** Cities beyond the detailed map, and scattered villages between them. */
-export function distantLights({ terrain }: Simulation): Light[] {
+export function distantLights({ terrain, roads }: Simulation): Light[] {
   const rng = new Random(505);
   const lights: Light[] = [];
   const add = (x: number, z: number, size: number) => {
@@ -152,6 +154,21 @@ export function distantLights({ terrain }: Simulation): Light[] {
     const color: [number, number, number] = rng.chance(0.8) ? [1.5, 0.85, 0.4] : [1.2, 1.2, 1.1];
     lights.push({ x, y: y + 10, z, size, color });
   };
+  // From orbit, the detailed cities sparkle like the others, brighter in the middle and along main roads.
+  for (const node of roads.nodes) {
+    const main = node.edges.filter((e) => roads.edges[e].kind !== 'street').length;
+    const center = Math.exp(-((node.x / 3200) ** 2) - ((node.z - 500) / 4200) ** 2);
+    if (rng.next() > 0.05 + 0.1 * main * 0.4 + 0.24 * center) continue;
+    const warm = rng.range(0.75, 1.25);
+    lights.push({
+      x: node.x,
+      y: node.y + 10,
+      z: node.z,
+      size: rng.range(70, 150) + 130 * center * rng.next(),
+      color: [1.5 * warm, 0.9 * warm, 0.46 * warm],
+      phase: 2,
+    });
+  }
   for (const city of DISTANT_CITIES) {
     const [cx, cz] = fromLatLon(city.lat, city.lon);
     const spread = 5200 * Math.sqrt(city.size);

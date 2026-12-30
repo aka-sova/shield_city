@@ -1,13 +1,14 @@
 import { Random } from './random';
 import { clamp, lerp, smoothstep, valueNoise } from './noise';
-import { coastX, inland, inRiverPark, type Terrain, urbanFraction } from './terrain';
+import { coastX, inland, inRiverPark, smoothCoastX, type Terrain, urbanFraction } from './terrain';
 import { JAFFA_HILL, LANDMARKS } from './world';
 
 export type RoadClass = 'street' | 'avenue' | 'boulevard' | 'highway' | 'ayalon';
 
 /** Lanes are the distances of each lane's centre from the middle of the road. */
 export const ROAD: Record<RoadClass, { width: number; lanes: readonly number[]; speed: number }> = {
-  street: { width: 9, lanes: [2.2], speed: 10 },
+  /** Two lanes with room to park on both sides. */
+  street: { width: 13.4, lanes: [2.2], speed: 10 },
   avenue: { width: 17, lanes: [2.4, 6], speed: 14 },
   /** Trees grow on a wide strip in the middle. */
   boulevard: { width: 26, lanes: [6.4, 10], speed: 13 },
@@ -279,8 +280,38 @@ export function buildRoads(terrain: Terrain): RoadNetwork {
     edges.push({ a, b, kind: link.kind, axis: link.axis, length, elevated });
   }
   const railway = vs.map((_, r) => r * cols + main).filter((i) => nodeOf.has(i)).map((i) => position[i]);
+  extendHighway(nodes, edges, railway, terrain);
   return { nodes, edges, blocks, railway };
 }
+
+/** How far north and south the highway carries traffic. */
+export const HIGHWAY_END = 24_000;
+const EXTENSION_STEP = 150;
+
+/** Continues the highway and the railway along the coast, past the neighbouring cities. */
+function extendHighway(nodes: RoadNode[], edges: RoadEdge[], railway: [number, number][], terrain: Terrain): void {
+  for (const direction of [-1, 1]) {
+    const [x0, z0] = railway[direction < 0 ? 0 : railway.length - 1];
+    let last = nodes.findIndex((n) => n.x === x0 && n.z === z0);
+    for (let z = z0 + direction * EXTENSION_STEP; Math.abs(z) < HIGHWAY_END; z += direction * EXTENSION_STEP) {
+      const x = highwayX(x0, z0, z);
+      const node = nodes.length;
+      nodes.push({ x, y: terrain.heightAt(x, z), z, edges: [], divided: true });
+      // Edges along the coast run from north to south.
+      const [a, b] = direction < 0 ? [node, last] : [last, node];
+      const length = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z);
+      nodes[a].edges.push(edges.length);
+      nodes[b].edges.push(edges.length);
+      edges.push({ a, b, kind: 'ayalon', axis: 0, length, elevated: false });
+      if (direction < 0) railway.unshift([x, z]);
+      else railway.push([x, z]);
+      last = node;
+    }
+  }
+}
+
+/** Where the highway that passes (x0, z0) is further along the coast. */
+export const highwayX = (x0: number, z0: number, z: number) => x0 + smoothCoastX(z) - smoothCoastX(z0);
 
 /** Point on a straight road, `t` in [0, 1] from a to b. */
 export const alongEdge = (net: RoadNetwork, edge: RoadEdge, t: number): [number, number] => [

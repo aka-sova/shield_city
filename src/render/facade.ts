@@ -1,4 +1,4 @@
-import type { MeshLambertMaterial } from 'three';
+import type { MeshLambertMaterial, Texture } from 'three';
 import { worldMaterial } from './atmosphere';
 
 /** Facade styles, the first number of an instance's `style`. */
@@ -11,12 +11,12 @@ export const heightScale = { value: 1 };
  * Walls with windows, computed from the real size of every building. At night a
  * share of the windows is lit, and street lamps shine on the lowest floors.
  */
-export function facadeMaterial(shape: 'flat' | 'round'): MeshLambertMaterial {
+export function facadeMaterial(shape: 'flat' | 'round', noise: Texture): MeshLambertMaterial {
   return worldMaterial(
     `facade-${shape}`,
     {},
     {
-      uniforms: { uHeightScale: heightScale },
+      uniforms: { uHeightScale: heightScale, uNoise: { value: noise } },
       vertexHead: /* glsl */ `
         attribute vec4 aStyle;
         uniform float uHeightScale;
@@ -31,6 +31,7 @@ export function facadeMaterial(shape: 'flat' | 'round'): MeshLambertMaterial {
         vStyle = aStyle;
         transformed.y *= uHeightScale;`,
       fragmentHead: /* glsl */ `
+        uniform sampler2D uNoise;
         varying vec4 vStyle;
         varying vec3 vMetres, vFace, vSize;`,
       color: /* glsl */ `
@@ -43,6 +44,7 @@ export function facadeMaterial(shape: 'flat' | 'round'): MeshLambertMaterial {
           ${shape === 'round' ? 'float rim = vSize.x * 0.5 - length(vMetres.xz);' : 'vec2 e = vSize.xz * 0.5 - abs(vMetres.xz); float rim = min(e.x, e.y);'}
           diffuseColor.rgb *= style > 0.5 && style < 1.5 ? 0.8 : mix(0.72, 0.95, fract(vStyle.y * 7.0));
           diffuseColor.rgb *= mix(1.12, mix(0.8, 1.0, smoothstep(0.5, 3.0, rim)), smoothstep(0.35, 0.5, rim));
+          diffuseColor.rgb *= 0.72 + 0.55 * texture2D(uNoise, vMetres.xz / 21.0 + vStyle.y * 9.0).b;
         } else if (style < 4.5) {
           ${
             shape === 'round'
@@ -70,6 +72,36 @@ export function facadeMaterial(shape: 'flat' | 'round'): MeshLambertMaterial {
           float blurred = smoothstep(0.4, 1.0, max(px.x, px.y));
           window = mix(window, (open.y - open.x) * (open.w - open.z), blurred);
 
+          float sharp = 1.0 - blurred;
+          bool home = !shop && (style < 0.5 || (style > 1.5 && style < 2.5));
+          if (sharp > 0.0) {
+            if (style < 0.5 || style > 1.5) {
+              // Plaster: large stains, and streaks where rain runs down.
+              vec2 wall = vec2(u, up) + seed * 3.7;
+              float stains = texture2D(uNoise, wall / vec2(23.0, 31.0)).b;
+              float streaks = texture2D(uNoise, wall / vec2(5.0, 90.0)).b;
+              float grain = texture2D(uNoise, wall / 2.9).b;
+              diffuseColor.rgb *= mix(1.0, 0.60 + 0.32 * stains + 0.26 * streaks + 0.24 * grain, sharp);
+            }
+            if (style > 2.5 && style < 3.5) {
+              // Rows of cut stone.
+              vec2 stone = vec2(u / 0.85, up / 0.42);
+              stone.x += 0.5 * mod(floor(stone.y), 2.0);
+              vec2 joint = min(fract(stone), 1.0 - fract(stone)) * vec2(0.85, 0.42);
+              float near = 1.0 - smoothstep(0.02, 0.09, fwidth(up));
+              diffuseColor.rgb *= 1.0 + near * (0.22 * (hash21(floor(stone) + seed) - 0.5) - 0.28 * (1.0 - smoothstep(0.012, 0.03, min(joint.x, joint.y))));
+            }
+            if (home) {
+              // Light frames around the windows, and a shadow under the sill.
+              vec4 rim = open + vec4(-0.028, 0.028, -0.034, 0.034);
+              vec2 r = step(rim.xz, f) * step(f, rim.yw);
+              float close = sharp * (1.0 - smoothstep(0.02, 0.08, max(px.x, px.y)));
+              diffuseColor.rgb *= 1.0 + 0.16 * r.x * r.y * close;
+              float under = step(open.x - 0.03, f.x) * step(f.x, open.y + 0.03) * smoothstep(open.z - 0.13, open.z - 0.04, f.y) * step(f.y, open.z - 0.03);
+              diffuseColor.rgb *= 1.0 - 0.3 * under * close;
+            }
+          }
+
           float r1 = hash21(id * 1.7 + vec2(seed, face * 13.0));
           float r2 = hash21(id * 2.3 + vec2(face * 7.0, seed));
           float want = uLit * vStyle.z;
@@ -83,6 +115,29 @@ export function facadeMaterial(shape: 'flat' | 'round'): MeshLambertMaterial {
           if (shop) warm = r2 < 0.18 ? vec3(1.0, 0.3, 0.45) : r2 < 0.34 ? vec3(0.3, 0.85, 1.0) : vec3(1.0, 0.8, 0.5);
           warm = mix(warm, vec3(1.0, 0.68, 0.40), blurred);
           windowLight = warm * on * window * mix(0.35 + 1.3 * r1 * r1 / max(want * want, 0.04) * 0.5, 0.75, blurred) * 0.8 * uNight;
+
+          if (home) {
+            // Many shutters are partly or completely lowered.
+            float lowered = hash21(id * 3.1 + vec2(seed * 1.3, face * 5.0));
+            lowered = lowered < 0.45 ? 0.0 : min((lowered - 0.45) * 2.4, 1.0);
+            float edge = mix(open.w, open.z, lowered);
+            float shutter = window * smoothstep(edge - px.y, edge + px.y, f.y) * sharp;
+            float slat = abs(fract(f.y * tall / 0.11) - 0.5) * 2.0;
+            slat = mix(slat, 0.5, smoothstep(0.25, 0.8, fwidth(f.y * tall / 0.11)));
+            vec3 slats = mix(vec3(0.62, 0.60, 0.55), vec3(0.42, 0.40, 0.36), hash21(vec2(seed, 4.0))) * (0.72 + 0.4 * slat);
+            diffuseColor.rgb = mix(diffuseColor.rgb, slats, shutter);
+            windowLight *= 1.0 - shutter;
+            window *= 1.0 - shutter;
+          }
+          // A bar divides larger windows.
+          if (style < 2.5) {
+            float bars = style > 0.5 && style < 1.5 ? 0.5 : style > 1.5 ? 0.25 : 0.5;
+            float bar = abs(fract(f.x / bars + (bars > 0.4 ? 0.5 : 0.0)) - 0.5) * bars * bay;
+            if (style > 0.5 && style < 1.5) bar = abs(f.y - 0.34) * tall;
+            float dark = (1.0 - smoothstep(0.025, 0.03 + px.x * bay, bar)) * sharp * (1.0 - smoothstep(0.03, 0.12, px.x));
+            window *= 1.0 - 0.75 * dark;
+            windowLight *= 1.0 - 0.75 * dark;
+          }
 
           vec3 glass = mix(vec3(0.035, 0.05, 0.07), vec3(0.10, 0.12, 0.13), style < 0.5 ? r2 * 0.6 : 0.15);
           if (style > 1.5 && style < 2.5) diffuseColor.rgb *= 1.0 - 0.16 * smoothstep(0.86, 0.9, f.y) * (1.0 - blurred);

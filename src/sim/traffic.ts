@@ -58,6 +58,8 @@ export class Traffic {
   private readonly lanes: Lane[] = [];
   /** Lane ids by `edge * 2 + direction`, outwards from the middle of the road. */
   private readonly lanesOf: number[][] = [];
+  /** Lanes with vehicles on them; most lanes are empty at any time. */
+  private busy: Lane[] = [];
   private readonly signalled: Uint8Array;
   private readonly lane: Int32Array;
   private readonly next: Int32Array;
@@ -121,6 +123,7 @@ export class Traffic {
       this.writeState(v);
     });
     this.previous.set(this.state);
+    this.busy = this.lanes.filter((lane) => lane.queue.length > 0);
   }
 
   private buildLanes(): void {
@@ -232,7 +235,7 @@ export class Traffic {
   step(dt: number): void {
     this.time += dt;
     this.previous.set(this.state);
-    for (const lane of this.lanes) {
+    for (const lane of this.busy) {
       const { queue } = lane;
       let ahead = -1;
       for (let q = 0; q < queue.length; q++) {
@@ -259,7 +262,8 @@ export class Traffic {
       }
     }
     // Move vehicles that reached the end of their lane into the next one.
-    for (const lane of this.lanes) {
+    const entered: Lane[] = [];
+    for (const lane of this.busy) {
       while (lane.queue.length > 0) {
         const v = lane.queue[0];
         if (this.travelled[v] < lane.length) break;
@@ -268,10 +272,13 @@ export class Traffic {
         this.travelled[v] = over - this.planTurn(lane, target, this.turns[v]);
         lane.queue.shift();
         this.lane[v] = this.next[v];
+        if (target.queue.length === 0) entered.push(target);
         target.queue.push(v);
         this.next[v] = this.chooseNext(this.lane[v]);
       }
     }
+    // A lane that was left and entered in the same step must not be listed twice.
+    this.busy = [...new Set([...this.busy, ...entered])].filter((lane) => lane.queue.length > 0);
     for (let v = 0; v < this.count; v++) this.writeState(v);
   }
 

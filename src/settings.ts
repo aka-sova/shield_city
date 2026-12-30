@@ -3,6 +3,7 @@ export interface GraphicsSettings {
   shadows: boolean;
   glow: boolean;
   buildingDetails: boolean;
+  streetLife: boolean;
   trees: boolean;
   streetLights: boolean;
   clouds: boolean;
@@ -18,6 +19,7 @@ export const FULL_GRAPHICS: Readonly<GraphicsSettings> = {
   shadows: true,
   glow: true,
   buildingDetails: true,
+  streetLife: true,
   trees: true,
   streetLights: true,
   clouds: true,
@@ -29,6 +31,7 @@ export const LIGHT_GRAPHICS: Readonly<GraphicsSettings> = {
   shadows: false,
   glow: false,
   buildingDetails: false,
+  streetLife: false,
   trees: false,
   streetLights: true,
   clouds: false,
