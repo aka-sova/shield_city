@@ -1,5 +1,4 @@
 import { Vector3 } from 'three';
-import { curvatureDrop } from '../render/atmosphere';
 import { MAX_DISTANCE, MIN_DISTANCE, type CameraRig, type View } from '../render/cameraRig';
 import { FULL_GRAPHICS, LIGHT_GRAPHICS, type SettingName, type Settings } from '../settings';
 import type { Simulation, TimeOfDay, Weather } from '../sim/simulation';
@@ -45,6 +44,7 @@ const OPTIONS: { name: SettingName; label: string; note: string }[] = [
   { name: 'trees', label: 'Trees', note: '' },
   { name: 'buildingDetails', label: 'Building details', note: 'Balconies, shops, solar heaters' },
   { name: 'streetLife', label: 'Street life', note: 'People, parked cars, the beach' },
+  { name: 'minimap', label: 'Minimap', note: '' },
   { name: 'clouds', label: 'Clouds', note: 'The sky still changes with the weather' },
   { name: 'streetLights', label: 'Lights of lamps and cars', note: '' },
   { name: 'raindrops', label: 'Raindrops', note: '' },
@@ -201,6 +201,10 @@ export class Hud {
     byId('settings-open').ariaExpanded = String(!panel.hidden);
   }
 
+  toggleMinimap(): void {
+    this.settings.change({ minimap: !this.settings.graphics.minimap });
+  }
+
   nextTimeOfDay(): void {
     const current = TIMES.findIndex((t) => t.value === this.sim.timeOfDay);
     this.sim.timeOfDay = TIMES[(current + 1) % TIMES.length].value;
@@ -256,15 +260,12 @@ export class Hud {
   }
 
   private placeLabels(distance: number): void {
-    const { camera } = this.rig;
     this.labels.forEach(({ element, position, from, to }) => {
       if (!position) {
         element.hidden = true;
         return;
       }
-      const p = this.point.copy(position);
-      p.y -= curvatureDrop(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
-      p.project(camera);
+      const p = this.rig.toScreen(position, this.point);
       const show = distance > from && distance < to && p.z < 1 && Math.abs(p.x) < 1.1;
       element.hidden = !show;
       if (!show) return;

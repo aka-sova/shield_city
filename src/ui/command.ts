@@ -4,7 +4,9 @@ import type { Plan } from '../render/planning';
 import { MAGAZINE, UNITS, type UnitKind } from '../sim/defense';
 import type { Obstacle } from '../sim/grid';
 import type { Simulation } from '../sim/simulation';
-import type { Hud, Label } from './hud';
+import type { Hud } from './hud';
+import type { Inspector } from './inspector';
+import { describeUnit, rangeText } from './unitInfo';
 
 const REASONS: Record<Obstacle, string> = {
   road: 'A road is in the way.',
@@ -31,16 +33,21 @@ export class Command {
   private planKey = '';
   /** The camera shows the attack by itself until the player moves it: its `touched` count at the start. */
   private following: number | null = null;
-  private readonly rows: Record<UnitKind, { state: HTMLElement; button: HTMLButtonElement; label: Label }>;
+  private readonly rows: Record<UnitKind, { name: HTMLButtonElement; state: HTMLElement; button: HTMLButtonElement }>;
 
   constructor(
     private readonly sim: Simulation,
     private readonly rig: CameraRig,
     private readonly hud: Hud,
     private readonly canvas: HTMLCanvasElement,
+    private readonly inspector: Inspector,
   ) {
     this.rows = Object.fromEntries(KINDS.map((kind) => [kind, this.createRow(kind)])) as Command['rows'];
     byId('attack').onclick = () => this.startAttack();
+    byId('info-move').onclick = () => {
+      const { selected } = this.inspector;
+      if (selected) this.begin(selected.kind);
+    };
   }
 
   get isPlacing(): boolean {
@@ -49,7 +56,8 @@ export class Command {
 
   private createRow(kind: UnitKind) {
     const row = document.createElement('div');
-    const name = Object.assign(document.createElement('b'), { textContent: UNITS[kind].name });
+    const name = Object.assign(document.createElement('button'), { textContent: UNITS[kind].name, className: 'name' });
+    name.onclick = () => this.inspector.select(this.sim.defense.unit(kind) ?? null);
     const state = document.createElement('small');
     const text = document.createElement('div');
     text.append(name, state);
@@ -57,8 +65,7 @@ export class Command {
     button.onclick = () => (this.placing === kind ? this.cancel() : this.begin(kind));
     row.append(text, button);
     byId('units').append(row);
-    const label = this.hud.addLabel(UNITS[kind].name, `unit ${kind}`, null, 900, 45_000);
-    return { state, button, label };
+    return { name, state, button };
   }
 
   begin(kind: UnitKind): void {
@@ -84,9 +91,18 @@ export class Command {
     this.cursor = cursor;
   }
 
+  /** Esc: stops placing, or closes the information about a unit. */
+  escape(): void {
+    if (this.placing) this.cancel();
+    else this.inspector.select(null);
+  }
+
   /** The player clicked without dragging. */
   click(cursor: Vector2): void {
-    if (!this.placing) return;
+    if (!this.placing) {
+      this.inspector.click(cursor);
+      return;
+    }
     this.cursor = cursor;
     this.updatePlan();
     if (!this.plan || this.plan.obstacle) return;
@@ -146,15 +162,15 @@ export class Command {
     this.followAttack();
     const { isUnderAttack, attack } = defense;
     for (const kind of KINDS) {
-      const { state, button, label } = this.rows[kind];
+      const { name, state, button } = this.rows[kind];
       const unit = defense.unit(kind);
-      const range = `${UNITS[kind].range / 1000} km`;
-      if (!unit) setText(state, kind === 'radar' ? `Sees ${range} far` : `Reaches ${range}`);
-      else setText(state, kind === 'radar' ? 'Watching' : `${defense.ammunition} of ${MAGAZINE} interceptors`);
+      name.disabled = !unit;
+      if (!unit) setText(state, rangeText(kind));
+      else setText(state, kind === 'radar' ? describeUnit(unit, this.sim).status : `${defense.ammunition} of ${MAGAZINE} interceptors`);
       setText(button, this.placing === kind ? 'Cancel' : unit ? 'Move' : 'Place');
       button.disabled = isUnderAttack;
-      label.position = unit ? { x: unit.spot.x, y: unit.spot.y + 12, z: unit.spot.z } : null;
     }
+    byId<HTMLButtonElement>('info-move').disabled = isUnderAttack;
     const isReady = KINDS.every((kind) => defense.unit(kind));
     const button = byId<HTMLButtonElement>('attack');
     button.disabled = !isReady || isUnderAttack;

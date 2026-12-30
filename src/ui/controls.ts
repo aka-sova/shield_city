@@ -2,6 +2,7 @@ import { Vector2 } from 'three';
 import type { CameraRig } from '../render/cameraRig';
 import type { Command } from './command';
 import type { Hud } from './hud';
+import type { Inspector } from './inspector';
 
 const PAN_KEYS: Record<string, [right: number, forward: number]> = {
   KeyW: [0, 1],
@@ -14,8 +15,17 @@ const PAN_KEYS: Record<string, [right: number, forward: number]> = {
   ArrowRight: [1, 0],
 };
 
+/** A click may move the mouse by fewer pixels than this. */
+const CLICK_DISTANCE = 6;
+
 /** Mouse and keyboard. Returns a function that applies held keys every frame. */
-export function attachControls(canvas: HTMLCanvasElement, rig: CameraRig, hud: Hud, command: Command): (dt: number) => void {
+export function attachControls(
+  canvas: HTMLCanvasElement,
+  rig: CameraRig,
+  hud: Hud,
+  command: Command,
+  inspector: Inspector,
+): (dt: number) => void {
   const cursorOf = (e: MouseEvent) =>
     new Vector2((e.clientX / canvas.clientWidth) * 2 - 1, 1 - (e.clientY / canvas.clientHeight) * 2);
   let mode: 'pan' | 'look' | null = null;
@@ -33,6 +43,7 @@ export function attachControls(canvas: HTMLCanvasElement, rig: CameraRig, hud: H
   canvas.addEventListener('pointermove', (e) => {
     command.hover(cursorOf(e));
     moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+    inspector.hover(mode && moved >= CLICK_DISTANCE ? null : cursorOf(e));
     const dx = e.movementX / canvas.clientHeight;
     const dy = e.movementY / canvas.clientHeight;
     if (mode === 'pan') rig.drag(cursorOf(e), dx, dy);
@@ -44,10 +55,11 @@ export function attachControls(canvas: HTMLCanvasElement, rig: CameraRig, hud: H
     canvas.classList.remove('dragging');
   };
   canvas.addEventListener('pointerup', (e) => {
-    if (mode === 'pan' && moved < 6) command.click(cursorOf(e));
+    if (mode === 'pan' && moved < CLICK_DISTANCE) command.click(cursorOf(e));
     release();
   });
   canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => inspector.hover(null));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener(
     'wheel',
@@ -66,8 +78,9 @@ export function attachControls(canvas: HTMLCanvasElement, rig: CameraRig, hud: H
     if (e.repeat) return;
     const level = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
     if (level >= 0) rig.flyTo(hud.levels[hud.levels.length - 1 - level]);
-    else if (e.code === 'Escape') command.cancel();
+    else if (e.code === 'Escape') command.escape();
     else if (e.code === 'KeyI') hud.toggleStats();
+    else if (e.code === 'KeyM') hud.toggleMinimap();
     else if (e.code === 'KeyO') hud.toggleSettings();
     else if (e.code === 'KeyT') hud.nextTimeOfDay();
     else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {

@@ -12,6 +12,7 @@ import {
   type Points,
 } from 'three';
 import type { Settings } from '../settings';
+import type { Unit } from '../sim/defense';
 import { TICK, type Simulation } from '../sim/simulation';
 import { smoothstep } from '../sim/noise';
 import { installWorldShaders, world } from './atmosphere';
@@ -172,8 +173,8 @@ export class WorldView {
     this.updateSizes();
   }
 
-  /** `plan` is the unit that the player is placing, if any. */
-  render(blend: number, dt: number, plan: Plan | null = null): void {
+  /** `plan` is the unit that the player is placing and `selected` the one they look at, if any. */
+  render(blend: number, dt: number, plan: Plan | null = null, selected: Unit | null = null): void {
     const { camera, distance } = this.rig;
     this.adaptResolution(dt);
     const { graphics } = this.settings;
@@ -191,7 +192,7 @@ export class WorldView {
     this.trafficLights.update(distance, blend, sim.time, graphics.streetLights ? night : 0);
     this.rain.update(camera, graphics.raindrops ? rain : 0);
     this.vehicles.update(camera, distance, blend);
-    this.battle.update(plan, camera, distance, world.uTime.value, graphics, this.pixelRatio);
+    this.battle.update(plan, selected, camera, distance, world.uTime.value, graphics, this.pixelRatio);
     if (this.battle.hasChanged) this.shadowKey = '';
     this.updateShadows(distance);
     this.renderer.toneMappingExposure = exposure;

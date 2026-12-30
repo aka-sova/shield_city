@@ -6,6 +6,7 @@ import { rocketAt } from '../src/sim/flight';
 import { CELL, isOnSpot, PlacementGrid } from '../src/sim/grid';
 import { buildRoads } from '../src/sim/roads';
 import { Terrain } from '../src/sim/terrain';
+import { describeUnit } from '../src/ui/unitInfo';
 
 const terrain = new Terrain();
 const roads = buildRoads(terrain);
@@ -178,5 +179,33 @@ describe('damage', () => {
     expect(damage.fires.length).toBeGreaterThan(0);
     damage.step(10_000);
     expect(damage.fires).toHaveLength(0);
+  });
+});
+
+describe('unit information', () => {
+  it('says when a battery has no radar', () => {
+    w.defense.place('battery', w.grid.nearestFree(500, 2500, 2, 500)!);
+    const info = describeUnit(w.defense.unit('battery')!, w);
+    expect(info.alert).toBe(true);
+    expect(info.status).toContain('radar');
+  });
+
+  it('follows the stock and keeps the record over several attacks', () => {
+    placeBoth(w);
+    const radar = w.defense.unit('radar')!;
+    const battery = w.defense.unit('battery')!;
+    expect(describeUnit(battery, w)).toMatchObject({ alert: false, meters: [{ value: MAGAZINE, max: MAGAZINE }] });
+    expect(new Map(describeUnit(battery, w).facts).get('Location')).toBe('South Tel Aviv');
+
+    const end = attack(w);
+    const { fired, intercepted, launched } = w.defense.attack!;
+    expect(fired).toBeGreaterThan(0);
+    expect(battery).toMatchObject({ fired, stopped: intercepted });
+    expect(radar.detected).toBe(launched);
+    expect(describeUnit(battery, w).meters[0].value).toBe(MAGAZINE - fired);
+
+    attack(w, end);
+    expect(battery.fired).toBe(fired + w.defense.attack!.fired);
+    expect(battery.stopped).toBe(intercepted + w.defense.attack!.intercepted);
   });
 });

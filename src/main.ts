@@ -5,6 +5,8 @@ import { Simulation } from './sim/simulation';
 import { Command } from './ui/command';
 import { attachControls } from './ui/controls';
 import { createLevels, Hud } from './ui/hud';
+import { Inspector } from './ui/inspector';
+import { Minimap } from './ui/minimap';
 
 function start(): void {
   const canvas = document.getElementById('world') as HTMLCanvasElement;
@@ -22,8 +24,10 @@ function start(): void {
     return;
   }
   const hud = new Hud(sim, rig, levels, settings);
-  const command = new Command(sim, rig, hud, canvas);
-  const applyKeys = attachControls(canvas, rig, hud, command);
+  const inspector = new Inspector(sim, rig, hud, canvas);
+  const command = new Command(sim, rig, hud, canvas, inspector);
+  const minimap = new Minimap(sim, rig, command, inspector, settings);
+  const applyKeys = attachControls(canvas, rig, hud, command, inspector);
 
   const resize = () => view.resize(window.innerWidth, window.innerHeight);
   window.addEventListener('resize', resize);
@@ -48,8 +52,10 @@ function start(): void {
     rig.update(step);
     const blend = sim.advance(dt);
     command.update();
-    view.render(blend, dt, command.plan);
+    inspector.update(command.isPlacing);
+    view.render(blend, dt, command.plan, inspector.selected);
     hud.update();
+    minimap.update(now);
     frames++;
     sinceStats += dt;
     if (sinceStats > 0.5) {
@@ -64,7 +70,7 @@ function start(): void {
   };
   requestAnimationFrame(frame);
   requestAnimationFrame(() => loading.classList.add('done'));
-  if (import.meta.env.DEV) Object.assign(window, { game: { sim, rig, view, hud, command, settings } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { sim, rig, view, hud, command, inspector, minimap, settings } });
 }
 
 // Let the browser paint the loading message before the heavy work starts.

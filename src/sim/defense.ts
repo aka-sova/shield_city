@@ -19,6 +19,10 @@ export const UNITS: Record<UnitKind, { name: string; size: number; range: number
 export interface Unit {
   kind: UnitKind;
   spot: Spot;
+  /** What the unit did since it was built. */
+  detected: number;
+  fired: number;
+  stopped: number;
 }
 
 const ROCKET_FLIGHT = 60;
@@ -57,6 +61,8 @@ export interface Rocket {
 export interface Interceptor {
   id: number;
   path: InterceptorPath;
+  /** The battery that fired it. */
+  battery: Unit;
   rocket: Rocket;
   launcher: number;
   state: 'flying' | 'hit' | 'missed';
@@ -159,7 +165,7 @@ export class Defense {
     }
     this.grid.occupy(spot);
     if (current) current.spot = spot;
-    else this.units.push({ kind, spot });
+    else this.units.push({ kind, spot, detected: 0, fired: 0, stopped: 0 });
     this.city.trees.forEach((tree, i) => {
       if (isOnSpot(spot, tree.x, tree.z, tree.size * 0.3)) this.clearedTrees.push(i);
     });
@@ -266,7 +272,10 @@ export class Defense {
     if (!radar) return;
     const { x, y, z } = radar.spot;
     const [rx, ry, rz] = rocket.position;
-    if (rocket.detected === null && Math.hypot(rx - x, ry - y, rz - z) < UNITS.radar.range) rocket.detected = time;
+    if (rocket.detected === null && Math.hypot(rx - x, ry - y, rz - z) < UNITS.radar.range) {
+      rocket.detected = time;
+      radar.detected++;
+    }
     if (rocket.danger === null && rocket.detected !== null && time > rocket.detected + TRACKING_TIME) {
       const [tx, , tz] = rocket.path.to;
       rocket.danger = this.city.near(tx, tz, DANGER_RADIUS).length > 0;
@@ -323,6 +332,7 @@ export class Defense {
       const interceptor: Interceptor = {
         id: this.ids++,
         path: interceptorPath(from, rocketAt(rocket.path, time + duration), time, duration),
+        battery,
         rocket,
         launcher,
         state: 'flying',
@@ -332,6 +342,7 @@ export class Defense {
       rocket.target = interceptor;
       this.ammunition--;
       this.attack!.fired++;
+      battery.fired++;
       this.nextShot = time + FIRE_INTERVAL;
       return;
     }
@@ -363,6 +374,7 @@ export class Defense {
     rocket.state = 'intercepted';
     rocket.ended = time;
     this.attack!.intercepted++;
+    interceptor.battery.stopped++;
   }
 }
 

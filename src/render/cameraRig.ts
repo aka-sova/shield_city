@@ -192,6 +192,24 @@ export class CameraRig {
     return t < this.distance * 3.2 ? new Vector2(position.x + dir.x * t, position.z + dir.z * t) : null;
   }
 
+  /** Where a place appears on screen: x and y in -1..1, z above 1 if it is behind the camera. */
+  toScreen({ x, y, z }: { x: number; y: number; z: number }, out: Vector3): Vector3 {
+    const { position } = this.camera;
+    const drop = curvatureDrop(Math.hypot(x - position.x, z - position.z));
+    return out.set(x, y - drop, z).project(this.camera);
+  }
+
+  /** The player asked to look at another place, without turning or zooming. */
+  goTo(x: number, z: number, smoothly: boolean): void {
+    this.takeControl();
+    this.dragAnchor = null;
+    // From space the whole map is in view already, so come closer.
+    const view = { x, z, distance: Math.min(this.distance, 12_000), yaw: this.yaw, tilt: this.tilt };
+    // Close to the ground, a flight would lead through the houses.
+    if (smoothly && this.distance > 400) this.flyTo(view, 0.7);
+    else this.jumpTo(view);
+  }
+
   private holdGround(ground: Vector2, cursor: Vector2): void {
     const now = this.groundUnder(cursor);
     if (!now) return;

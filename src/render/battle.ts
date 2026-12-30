@@ -240,10 +240,18 @@ export class BattleView {
     );
   }
 
-  update(plan: Plan | null, camera: Camera, distance: number, time: number, graphics: GraphicsSettings, pixelRatio: number): void {
+  update(
+    plan: Plan | null,
+    selected: Unit | null,
+    camera: Camera,
+    distance: number,
+    time: number,
+    graphics: GraphicsSettings,
+    pixelRatio: number,
+  ): void {
     this.hasChanged = false;
     const { defense, damage } = this.sim;
-    this.updateUnits(plan, distance, time);
+    this.updateUnits(plan, selected, distance, time);
     this.planning.update(plan, camera, time);
     this.updateBuildings(time);
 
@@ -267,7 +275,7 @@ export class BattleView {
     this.updateFlash(time);
   }
 
-  private updateUnits(plan: Plan | null, distance: number, time: number): void {
+  private updateUnits(plan: Plan | null, selected: Unit | null, distance: number, time: number): void {
     const { defense, city } = this.sim;
     for (const ring of this.rings) ring.hide();
     defense.units.forEach((unit, i) => {
@@ -290,7 +298,9 @@ export class BattleView {
       // Hidden while the player looks for a new place for it.
       entry.model.group.visible = plan?.kind !== unit.kind;
       entry.model.update(time);
-      if (plan && plan.kind !== unit.kind) this.rings[i].show(spot.x, spot.z, UNITS[unit.kind].range, UNIT_RING, 0.5, distance);
+      if (plan?.kind !== unit.kind && (plan || unit === selected)) {
+        this.rings[i].show(spot.x, spot.z, UNITS[unit.kind].range, UNIT_RING, plan ? 0.5 : 0.8, distance);
+      }
     });
     for (; this.seenTrees < defense.clearedTrees.length; this.seenTrees++) {
       const tree = defense.clearedTrees[this.seenTrees];

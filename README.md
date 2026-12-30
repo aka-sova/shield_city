@@ -2,7 +2,7 @@
 
 A 3D browser game about defending a city from waves of aerial threats. The city resembles Tel Aviv
 and its neighbours. It is developed in phases; **phases 1 and 2** are done: the world, the
-camera, and a first defense against rockets.
+camera, a first defense against rockets, a minimap and information about units.
 
 ## Run it
 
@@ -17,14 +17,17 @@ Then open http://localhost:5173.
 
 | Control | Action |
 |---|---|
-| Click | Place a radar or battery, after choosing Place or Move |
-| Esc | Stop placing |
+| Click | Show information about a unit; or place one, after choosing Place or Move |
+| Hover | Show the state and stock of a unit |
+| Click or drag on the minimap | Look at another place, or select a unit |
+| Esc | Stop placing, or close the information |
 | Drag, WASD or arrows | Move |
 | Scroll, + and - | Zoom, from a street corner to space |
 | Right-drag, Q/E and R/F | Turn and tilt, up into the sky when low |
 | 1, 2, 3, 4 | Fly to street, city, region, space |
 | Space | Pause |
 | T | Next time of day |
+| M | Show or hide the minimap |
 | O | Graphics settings |
 | I | Show performance figures |
 
@@ -56,7 +59,13 @@ is only visible around the mouse while placing.
 - `src/render/battle.ts` draws it all, with smoke and fire from `particles.ts`, models from
   `units.ts` and the grid from `planning.ts`. Smoke depends only on the time since something
   happened, so it needs no state of its own.
-- `src/ui/command.ts` takes the player's orders.
+- `src/ui/command.ts` takes the player's orders. `inspector.ts` finds the unit under the mouse and
+  shows it in the tooltip and the panel; `minimap.ts` draws the map.
+- `src/ui/unitInfo.ts` decides what the player reads about a unit. Add new values there: a `Meter`
+  for something that runs out (stock, later fuel or damage) appears in both the tooltip and the
+  panel, a fact only in the panel.
+
+The minimap shows only rockets that the radar has found. Those beyond its edge wait at the edge.
 
 ## Graphics settings
 
@@ -88,6 +97,7 @@ curve and share the light, haze and night lighting that `environment.ts` control
    - 1.5 **Tel Aviv**: real layout, landmarks, day, sunset and night, weather, graphics settings
    - 1.6 **Close up**: street life, shops, richer walls, leafy trees, longer highways
 2. **First intercept**: one rocket type, one battery, radar, building damage, placement grid
+   - 2.5 **Overview**: minimap, information about units on hover and click
 3. Playable game: waves, money, building, repairs, ammunition, moving batteries
 4. Low and medium layers: drones, cruise missiles, guns, lasers, helicopters, enemy scouts
 5. Air force: airfield, jets, runway damage

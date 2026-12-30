@@ -10,6 +10,7 @@ export interface GraphicsSettings {
   clouds: boolean;
   raindrops: boolean;
   sharp: boolean;
+  minimap: boolean;
 }
 
 export type SettingName = keyof GraphicsSettings;
@@ -27,6 +28,7 @@ export const FULL_GRAPHICS: Readonly<GraphicsSettings> = {
   clouds: true,
   raindrops: true,
   sharp: true,
+  minimap: true,
 };
 
 export const LIGHT_GRAPHICS: Readonly<GraphicsSettings> = {
@@ -40,6 +42,8 @@ export const LIGHT_GRAPHICS: Readonly<GraphicsSettings> = {
   clouds: false,
   raindrops: false,
   sharp: false,
+  // It costs next to nothing and shows what is going on.
+  minimap: true,
 };
 
 export class Settings {

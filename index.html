@@ -13,11 +13,21 @@
     <div id="labels" aria-hidden="true"></div>
     <div id="hud" hidden>
       <h1>Shield City</h1>
-      <section id="defense" aria-label="Defenses">
-        <div id="units"></div>
-        <button id="attack">Start attack</button>
-        <div id="report" hidden></div>
-      </section>
+      <div id="side">
+        <section id="defense" aria-label="Defenses">
+          <div id="units"></div>
+          <button id="attack">Start attack</button>
+          <div id="report" hidden></div>
+        </section>
+        <section id="info" aria-label="Selected unit" hidden>
+          <button id="info-close" aria-label="Close">×</button>
+          <div id="info-text"></div>
+          <div class="actions">
+            <button id="info-show">Show</button>
+            <button id="info-move">Move</button>
+          </div>
+        </section>
+      </div>
       <p id="message" role="status" hidden></p>
       <nav id="levels" aria-label="Zoom level"></nav>
       <div id="time" role="group" aria-label="Game speed"></div>
@@ -32,11 +42,13 @@
         <div id="options"></div>
         <div id="presets"></div>
       </section>
+      <div id="minimap" role="img" aria-label="Map of the area with your units and the rockets that the radar follows"></div>
       <p id="help">
         <span><b>Drag</b> move</span><span><b>Scroll</b> zoom</span><span><b>Right-drag</b> look around</span>
         <button id="help-close" aria-label="Hide help">Got it</button>
       </p>
       <pre id="stats" hidden></pre>
+      <div id="tooltip" role="tooltip" hidden></div>
     </div>
     <div id="loading">Building the city…</div>
     <script type="module" src="/src/main.ts"></script>
