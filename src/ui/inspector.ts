@@ -1,10 +1,10 @@
 import { Vector3, type Vector2 } from 'three';
 import type { CameraRig } from '../render/cameraRig';
-import { UNITS, type Unit } from '../sim/defense';
 import { CELL } from '../sim/grid';
 import type { Simulation } from '../sim/simulation';
+import { placeOf, UNITS, type Unit } from '../sim/units';
 import type { Hud, Label } from './hud';
-import { describeUnit, type UnitInfo } from './unitInfo';
+import { describeUnit, unitName, type UnitInfo } from './unitInfo';
 
 /** Names on the map appear from this distance; closer by, the units themselves are easy to see. */
 const LABEL_DISTANCE = 900;
@@ -73,8 +73,9 @@ export class Inspector {
     this.select(this.unitUnder(cursor));
   }
 
-  private placeOf({ spot }: Unit) {
-    return { x: spot.x, z: spot.z };
+  private placeOf(unit: Unit) {
+    const { x, z } = placeOf(unit, this.sim.time);
+    return { x, z };
   }
 
   private unitUnder(cursor: Vector2): Unit | null {
@@ -82,8 +83,9 @@ export class Inspector {
     const { position, fov } = this.rig.camera;
     let best: Unit | null = null;
     let bestShare = 1;
-    for (const unit of this.sim.defense.units) {
-      const { x, y, z, size } = unit.spot;
+    for (const unit of this.sim.forces.units) {
+      const { x, y, z } = placeOf(unit, this.sim.time);
+      const { size } = unit.spot;
       const p = this.rig.toScreen({ x, y: y + 3, z }, this.point);
       if (p.z > 1) continue;
       const away = Math.hypot(position.x - x, position.y - y, position.z - z);
@@ -108,8 +110,9 @@ export class Inspector {
   }
 
   /** Whether a building stands in front of a unit. From farther away its name shows where it is. */
-  private isHidden({ spot }: Unit): boolean {
+  private isHidden(unit: Unit): boolean {
     if (this.rig.distance > LABEL_DISTANCE) return false;
+    const spot = placeOf(unit, this.sim.time);
     const { position } = this.rig.camera;
     const away = Math.hypot(position.x - spot.x, position.z - spot.z);
     for (let d = 5; d < away - 5; d += 5) {
@@ -130,13 +133,14 @@ export class Inspector {
   }
 
   private updateLabels(): void {
-    for (const unit of this.sim.defense.units) {
+    for (const unit of this.sim.forces.units) {
       let label = this.labels.get(unit);
       if (!label) {
-        label = this.hud.addLabel(UNITS[unit.kind].name, `unit ${unit.kind}`, null, LABEL_DISTANCE, 45_000);
+        label = this.hud.addLabel(unitName(unit), `unit ${unit.kind}`, null, LABEL_DISTANCE, 45_000);
         this.labels.set(unit, label);
       }
-      label.position = { x: unit.spot.x, y: unit.spot.y + 12, z: unit.spot.z };
+      const { x, y, z } = placeOf(unit, this.sim.time);
+      label.position = { x, y: y + 12, z };
       label.element.classList.toggle('chosen', unit === this.selected || unit === this.pointed);
     }
   }
@@ -194,12 +198,12 @@ function fill(element: HTMLElement, info: UnitInfo, content: () => HTMLElement[]
 function summary({ status, alert, meters }: UnitInfo): HTMLElement[] {
   return [
     create('p', status, alert ? 'warning' : ''),
-    ...meters.map(({ name, value, max, isLoad }) => {
+    ...meters.map(({ name, value, max, isLoad, text }) => {
       const row = create('div', '', 'meter');
       const bar = create('i', '');
       bar.style.setProperty('--share', String(value / max));
       bar.classList.toggle('low', isLoad ? value >= max : value <= max * 0.25);
-      row.append(create('span', name), create('span', `${value} of ${max}`), bar);
+      row.append(create('span', name), create('span', text ?? `${value} of ${max}`), bar);
       return row;
     }),
   ];

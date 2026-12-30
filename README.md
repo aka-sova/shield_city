@@ -1,8 +1,8 @@
 # Shield City
 
 A 3D browser game about defending a city from waves of aerial threats. The city resembles Tel Aviv
-and its neighbours. It is developed in phases; **phases 1 and 2** are done: the world, the
-camera, a first defense against rockets, a minimap and information about units.
+and its neighbours. It is developed in phases; **phases 1 to 3** are done: the world
+and a playable game with attacks, money, building, repairs, ammunition and moving units.
 
 ## Run it
 
@@ -17,7 +17,7 @@ Then open http://localhost:5173.
 
 | Control | Action |
 |---|---|
-| Click | Show information about a unit; or place one, after choosing Place or Move |
+| Click | Show information about a unit; or place one, after choosing Buy or Move |
 | Hover | Show the state, stock and range of a unit |
 | Click or drag on the minimap | Look at another place, or select a unit |
 | Esc | Stop placing, or close the information |
@@ -43,21 +43,45 @@ generated, so the map is recognizable but not an exact copy. `src/sim/world.ts` 
 
 Time of day and weather belong to the simulation, because they will affect the defenses later.
 
+## The game
+
+Buy a radar and a battery, then start the first attack. Later attacks come by themselves 100 seconds
+after the last one ended; starting one early pays a bonus. Each attack is larger than the one before,
+and from the fourth on it aims at several parts of the city. The city's strength falls with every
+damaged or destroyed building and rises again with repairs. The game is lost at 0% and won after 12
+attacks, and it can go on after that.
+
+- **Money** comes from every rocket that is stopped and from every attack survived. It pays for units,
+  interceptors and repairs.
+- **Batteries** hold 20 interceptors and are loaded only on the player's order. They cannot fire
+  while they load.
+- **Moving** a unit takes time: it packs, drives through the streets as a convoy and sets up again.
+  From the second attack on, the enemy may spot a battery that fired and aims rockets at it, until it
+  moves.
+- **Repair crews** work on three buildings at a time, the cheap work first, for as long as they are
+  switched on and there is money. Units that are hit are repaired one by one, on order.
+
+All these numbers are constants at the top of `budget.ts`, `campaign.ts`, `crews.ts`, `units.ts` and
+`defense.ts` in `src/sim/`.
+
 ## The defense
 
-Place a radar and a battery, then start an attack. Rockets come from the south, most of them towards
-one part of the city that is not known in advance. The radar has to follow a rocket for a moment
-before it is clear where it will fall. It can follow 8 rockets at a time, each shown by a green beam;
-it drops the harmless ones, and the others wait their turn as small dots. The battery can only fire
-at rockets that the radar follows. The range of a unit is a half sphere, not just a circle. The battery then fires by itself at rockets that would hit
-something (red markers) and ignores those that fall on empty ground (grey markers).
+Rockets come from the south, most of them towards parts of the city that are not known in advance. A
+radar has to follow a rocket for a moment before it is clear where it will fall. It can follow 8
+rockets at a time, each shown by a green beam; it drops the harmless ones, and the others wait their
+turn as small dots. Several radars share the work. Batteries can only fire at rockets that a radar
+follows. They fire by themselves at those that would hit something (red markers) and ignore those
+that fall on empty ground (grey markers). The range of a unit is a half sphere, not just a circle.
 
 Units stand on a grid of 20 m squares that follows the streets. The radar needs one free square, the
 battery 2 x 2. Roads, buildings, water, slopes, landmarks and other units block a square. The grid
-is only visible around the mouse while placing.
+is only visible around the mouse while placing, and a pin marks the chosen place from far away. The
+camera never moves by itself while placing.
 
-- `src/sim/grid.ts` knows which squares are free, `defense.ts` runs the attack and the units,
-  `flight.ts` computes the paths and `damage.ts` keeps the state of the buildings.
+- In `src/sim/`, `grid.ts` knows which squares are free, `units.ts` buys, moves, loads and repairs the
+  units, `route.ts` finds their way through the streets, `defense.ts` runs the attacks, `flight.ts`
+  computes the paths, `damage.ts` keeps the state of the buildings, `crews.ts` repairs them, and
+  `campaign.ts` decides when attacks come and when the game is won or lost.
 - `src/render/battle.ts` draws it all, with smoke and fire from `particles.ts`, models from
   `units.ts`, the grid from `planning.ts`, and radar beams and range domes from `coverage.ts`. Smoke depends only on the time since something
   happened, so it needs no state of its own.
@@ -100,7 +124,7 @@ curve and share the light, haze and night lighting that `environment.ts` control
    - 1.6 **Close up**: street life, shops, richer walls, leafy trees, longer highways
 2. **First intercept**: one rocket type, one battery, radar, building damage, placement grid
    - 2.5 **Overview**: minimap, information about units on hover and click
-3. Playable game: waves, money, building, repairs, ammunition, moving batteries
+3. **Playable game**: waves, money, building, repairs, ammunition, moving batteries
 4. Low and medium layers: drones, cruise missiles, guns, lasers, helicopters, enemy scouts
 5. Air force: airfield, jets, runway damage
 6. Space layer: ballistic missiles, early warning, high-altitude interceptors

@@ -439,7 +439,7 @@ export function createStreetLife(sim: Simulation, graphics: GraphicsSettings): N
 
   return new NearField(layers, (area, addAnywhere) => {
     const add = (layer: LayerName, item: Item) => {
-      if (!sim.defense.unitAt(item.x, item.z, 1)) addAnywhere(layer, item);
+      if (!sim.forces.unitAt(item.x, item.z, 1)) addAnywhere(layer, item);
     };
     const key = cell(area.x + 1, area.z + 1, CELL);
     for (const e of edgesIn.get(key) ?? []) fillStreet(area, e, add);

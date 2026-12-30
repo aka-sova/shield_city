@@ -1,8 +1,9 @@
 import type { CameraRig } from '../render/cameraRig';
 import type { Settings } from '../settings';
-import { isFollowed, UNITS, type Unit } from '../sim/defense';
+import { isFollowed } from '../sim/defense';
 import type { Simulation } from '../sim/simulation';
 import { coastX, RIVER_END_X, RIVER_MOUTH_X, riverZ } from '../sim/terrain';
+import { isDisabled, isDriving, placeOf, UNITS, type Unit, type UnitKind } from '../sim/units';
 import { SETTLEMENTS } from '../sim/world';
 import type { Command } from './command';
 import type { Inspector } from './inspector';
@@ -94,8 +95,9 @@ export class Minimap {
   private unitAt(x: number, y: number): Unit | null {
     let best: Unit | null = null;
     let bestDistance = PICK_RADIUS;
-    for (const unit of this.sim.defense.units) {
-      const [ux, uy] = toMap(unit.spot.x, unit.spot.z);
+    for (const unit of this.sim.forces.units) {
+      const at = placeOf(unit, this.sim.time);
+      const [ux, uy] = toMap(at.x, at.z);
       const distance = Math.hypot(ux - x, uy - y);
       if (distance >= bestDistance) continue;
       best = unit;
@@ -137,18 +139,35 @@ export class Minimap {
   private drawUnits(): void {
     const { plan } = this.command;
     const { selected, pointed } = this.inspector;
-    for (const unit of this.sim.defense.units) {
-      if (unit.kind === plan?.kind) continue;
-      this.drawUnit(unit, COLORS.unit, unit === selected || unit === pointed);
+    for (const unit of this.sim.forces.units) {
+      if (unit === plan?.unit) continue;
+      const at = placeOf(unit, this.sim.time);
+      if (isDriving(unit)) this.drawWay(at, unit.spot);
+      // It covers nothing while it drives.
+      const range = isDriving(unit) ? 0 : UNITS[unit.kind].range;
+      this.drawUnit(unit.kind, at, range, isDisabled(unit) ? COLORS.danger : COLORS.unit, unit === selected || unit === pointed);
     }
-    if (plan) this.drawUnit(plan, plan.obstacle ? COLORS.danger : COLORS.free, true);
+    if (plan) this.drawUnit(plan.kind, plan.spot, UNITS[plan.kind].range, plan.obstacle ? COLORS.danger : COLORS.free, true);
   }
 
-  private drawUnit({ kind, spot }: Pick<Unit, 'kind' | 'spot'>, color: string, isChosen: boolean): void {
+  /** Where a convoy is going. */
+  private drawWay(from: { x: number; z: number }, to: { x: number; z: number }): void {
     const { context } = this;
-    const [x, y] = toMap(spot.x, spot.z);
     context.beginPath();
-    context.arc(x, y, UNITS[kind].range / METRES_PER_PIXEL, 0, 2 * Math.PI);
+    context.moveTo(...toMap(from.x, from.z));
+    context.lineTo(...toMap(to.x, to.z));
+    context.strokeStyle = COLORS.unit;
+    context.lineWidth = 1.5;
+    context.setLineDash([3, 2]);
+    context.stroke();
+    context.setLineDash([]);
+  }
+
+  private drawUnit(kind: UnitKind, at: { x: number; z: number }, range: number, color: string, isChosen: boolean): void {
+    const { context } = this;
+    const [x, y] = toMap(at.x, at.z);
+    context.beginPath();
+    context.arc(x, y, range / METRES_PER_PIXEL, 0, 2 * Math.PI);
     context.strokeStyle = color;
     context.lineWidth = isChosen ? 1.5 : 1;
     context.globalAlpha = isChosen ? 1 : 0.55;

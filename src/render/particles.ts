@@ -142,7 +142,7 @@ export class Particles {
   }
 }
 
-const TRAILS = 72;
+const TRAILS = 220;
 const SEGMENTS = 36;
 const PER_TRAIL = (SEGMENTS + 1) * 2;
 

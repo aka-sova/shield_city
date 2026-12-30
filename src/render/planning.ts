@@ -8,16 +8,18 @@ import {
   ShaderMaterial,
   type Camera,
 } from 'three';
-import { UNITS, type UnitKind } from '../sim/defense';
 import type { Obstacle, PlacementGrid, Spot } from '../sim/grid';
 import type { Terrain } from '../sim/terrain';
+import { UNITS, type Unit, type UnitKind } from '../sim/units';
 import { world, worldMaterial } from './atmosphere';
 import { RangeDome } from './coverage';
 import { createUnitModel, type UnitModel } from './units';
 
-/** A unit that the player is about to place. */
+/** A place that the player is about to choose, for a new unit or one that moves. */
 export interface Plan {
   kind: UnitKind;
+  /** The unit that moves, or null for a new one. */
+  unit: Unit | null;
   spot: Spot;
   /** Why the unit cannot stand here, or null if it can. */
   obstacle: Obstacle | null;

@@ -365,7 +365,7 @@ export interface CityView {
   group: Group;
   beacons: Light[];
   update(camera: Camera, distance: number, graphics: GraphicsSettings): void;
-  /** Soot on a building; `damage` is its total damage so far. */
+  /** Soot on a building; `damage` is its total damage so far, or 0 to clean it again. */
   blacken(index: number, building: Building, damage: number): void;
   /** Leaves only a share of a building's height. */
   lower(index: number, building: Building, share: number): void;
@@ -431,7 +431,9 @@ export function createCityView(city: City, noise: Texture): CityView {
   const all = [...always, ...details, ...trees];
   const matrix = new Matrix4();
   const nothing = new Matrix4().makeScale(0, 0, 0);
-  const blackened = new Map<number, number>();
+  /** How much light the soot leaves on a building, and which lamps failed in it. */
+  const soot = new Map<number, number>();
+  const lamps = new Map<string, number>();
   const lowered = new Map<number, number>();
   const forBuilding = (index: number, b: Building, apply: (mesh: InstancedMesh, i: number) => void) => {
     const reach = Math.hypot(b.width, b.depth) / 2 + 4;
@@ -443,17 +445,25 @@ export function createCityView(city: City, noise: Texture): CityView {
     group,
     beacons: parts.beacons,
     blacken(index, b, damage) {
-      const soot = 1 - 0.85 * (damage - (blackened.get(index) ?? 0));
-      blackened.set(index, damage);
+      const light = 1 - 0.8 * damage;
+      const change = light / (soot.get(index) ?? 1);
+      soot.set(index, light);
       forBuilding(index, b, (mesh, i) => {
-        for (let k = 0; k < 3; k++) mesh.instanceColor!.array[i * 3 + k] *= soot;
+        for (let k = 0; k < 3; k++) mesh.instanceColor!.array[i * 3 + k] *= change;
         mesh.instanceColor!.needsUpdate = true;
         const style = mesh.geometry.getAttribute('aStyle');
         // The power fails in badly damaged buildings.
-        if (style && damage > 0.25) {
+        if (!style) return;
+        const key = `${mesh.id},${i}`;
+        const isDark = lamps.has(key);
+        if (damage > 0.25 && !isDark) {
+          lamps.set(key, style.getZ(i));
           style.setZ(i, 0);
-          style.needsUpdate = true;
-        }
+        } else if (damage === 0 && isDark) {
+          style.setZ(i, lamps.get(key)!);
+          lamps.delete(key);
+        } else return;
+        style.needsUpdate = true;
       });
     },
     lower(index, b, share) {

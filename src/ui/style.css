@@ -90,14 +90,23 @@ h1 {
   position: relative; flex: none; padding: 12px; pointer-events: auto;
   background: var(--panel); border: 1px solid var(--edge); border-radius: 6px;
 }
-#units > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+#status { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--edge); }
+#status > div:first-child { display: flex; justify-content: space-between; align-items: baseline; }
+#money { font-size: 20px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+#units .kind { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+#units b { font-weight: 600; }
+#side #units .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: -3px 0 12px; }
+#side .chips button { min-width: 38px; height: 24px; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
+#side .chips button.busy { color: var(--dim); font-style: italic; }
+#side .chips button.alert { background: rgb(190 52 30 / 75%); }
+#side .chips button.chosen { outline: 2px solid var(--accent); }
+#orders { display: grid; gap: 6px; margin-bottom: 10px; }
+#side #orders button { text-align: left; font-variant-numeric: tabular-nums; }
+#side #orders button[aria-pressed='true'] { background: rgb(242 176 74 / 35%); }
 #units small { display: block; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 #side button { height: 32px; min-width: 66px; padding: 0 10px; border-radius: 4px; background: rgb(255 255 255 / 12%); }
 #side button:hover:enabled { background: rgb(255 255 255 / 22%); }
 #side button:disabled { opacity: 0.45; cursor: default; }
-#side .name { height: auto; min-width: 0; padding: 0; background: none; font-weight: 600; }
-#side .name:hover:enabled { background: none; color: var(--accent); }
-#side .name:disabled { opacity: 1; }
 #defense #attack { width: 100%; }
 #defense #attack:enabled { background: var(--accent); color: #17130a; font-weight: 600; }
 #defense #attack:hover:enabled { background: #ffc566; }
@@ -108,7 +117,7 @@ h1 {
 
 #info h2 { font-size: 16px; font-weight: 600; color: var(--accent); }
 #info dl { margin-top: 8px; }
-#info .actions { display: flex; gap: 8px; margin-top: 12px; }
+#info .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #info .actions button { flex: 1 0 auto; min-width: 0; }
 #side #info-close { position: absolute; right: 8px; top: 8px; width: 26px; min-width: 0; height: 26px; padding: 0; font-size: 18px; line-height: 1; background: none; }
 .dim { color: var(--dim); font-size: 13px; }
@@ -139,6 +148,17 @@ h1 {
 #world.placing { cursor: crosshair; }
 #world.placing.dragging { cursor: grabbing; }
 
+#outcome {
+  position: absolute; left: 50%; top: 40%; translate: -50% -50%; width: min(380px, calc(100% - 32px)); padding: 24px;
+  text-align: center; pointer-events: auto;
+  background: rgb(11 16 22 / 94%); border: 1px solid var(--edge); border-radius: 6px;
+}
+#outcome h2 { font-size: 24px; font-weight: 600; color: var(--accent); margin-bottom: 8px; }
+#outcome.lost h2 { color: #ff7d60; }
+#outcome .actions { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+#outcome button { height: 36px; padding: 0 16px; border-radius: 4px; background: rgb(255 255 255 / 14%); }
+#outcome button:hover { background: rgb(255 255 255 / 24%); }
+
 #stats { position: absolute; left: 268px; top: 56px; font: 12px/1.5 Consolas, monospace; background: var(--panel); padding: 6px 10px; border-radius: 4px; }
 
 .label { position: absolute; left: 0; top: 0; white-space: nowrap; text-shadow: 0 0 5px rgb(0 0 0 / 85%), 0 1px 2px rgb(0 0 0 / 80%); }
@@ -149,6 +169,10 @@ h1 {
 /* Below its dot, as the radar and the battery often stand side by side. */
 .label.radar span { translate: -50% 45%; }
 .label.unit::before { background: var(--accent); border-radius: 1px; }
+.label.plan span { color: #6cf59c; font-weight: 600; }
+.label.plan::before { width: 10px; height: 10px; background: #3fe07a; box-shadow: 0 0 0 2px #fff; }
+.label.plan.blocked span { color: #ff9b7d; }
+.label.plan.blocked::before { background: #ff3b1f; }
 .label.chosen span { color: #fff; }
 .label.chosen::before { box-shadow: 0 0 0 2px #fff; }
 .label.city::before { width: 9px; height: 9px; background: var(--accent); }

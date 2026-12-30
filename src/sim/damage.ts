@@ -6,6 +6,7 @@ const BURNING_TIME = 100;
 const BLAST_RADIUS = 24;
 
 export interface Fire {
+  building: number;
   x: number;
   y: number;
   z: number;
@@ -14,7 +15,7 @@ export interface Fire {
   end: number;
 }
 
-/** Something that happened to a building, in order. */
+/** Something that happened to a building, in order: damage, or a repair if the damage is 0. */
 export interface DamageEvent {
   building: number;
   time: number;
@@ -31,6 +32,10 @@ export class Damage {
   /** Everything that happened so far; only ever grows. */
   readonly events: DamageEvent[] = [];
   fires: Fire[] = [];
+  /** Damaged and destroyed buildings that wait for repairs. */
+  readonly broken = new Set<number>();
+  /** Original heights of destroyed buildings. */
+  private readonly heights = new Map<number, number>();
 
   constructor(private readonly city: City) {
     this.amount = new Float32Array(city.buildings.length);
@@ -48,15 +53,18 @@ export class Damage {
       if (loss < 0.02) return [];
       const damage = Math.min(1, this.amount[index] + loss);
       this.amount[index] = damage;
+      this.broken.add(index);
       const destroyed = damage >= 1;
       const { height } = b;
       if (destroyed) {
+        this.heights.set(index, height);
         b.height = Math.max(2.2, height * 0.16);
         b.ruined = true;
       }
       this.events.push({ building: index, time, damage, standing: b.height / height });
       if (loss > 0.1) {
         this.fires.push({
+          building: index,
           x: distance < 1 ? x : b.x,
           y: destroyed ? b.y + b.height : Math.min(Math.max(y, b.y + 2), b.y + b.height),
           z: distance < 1 ? z : b.z,
@@ -67,6 +75,22 @@ export class Damage {
       }
       return [{ building: index, destroyed }];
     });
+  }
+
+  /** A building is as good as new. */
+  repair(index: number, time: number): void {
+    const b = this.city.buildings[index];
+    b.height = this.heights.get(index) ?? b.height;
+    b.ruined = false;
+    this.heights.delete(index);
+    this.amount[index] = 0;
+    this.broken.delete(index);
+    this.events.push({ building: index, time, damage: 0, standing: 1 });
+  }
+
+  /** Puts out the fire in a building. */
+  quench(index: number, time: number): void {
+    for (const f of this.fires) if (f.building === index) f.end = Math.min(f.end, time + 6);
   }
 
   step(time: number): void {

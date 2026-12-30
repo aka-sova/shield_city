@@ -12,9 +12,9 @@ import {
   type Points,
 } from 'three';
 import type { Settings } from '../settings';
-import type { Unit } from '../sim/defense';
 import { TICK, type Simulation } from '../sim/simulation';
 import { smoothstep } from '../sim/noise';
+import type { Unit } from '../sim/units';
 import { installWorldShaders, world } from './atmosphere';
 import { BattleView } from './battle';
 import { createCityView, type CityView } from './buildings';

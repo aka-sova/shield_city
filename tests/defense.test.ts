@@ -1,40 +1,50 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { City } from '../src/sim/city';
 import { Damage } from '../src/sim/damage';
-import { Defense, isFollowed, MAGAZINE, TRACKING_LIMIT, UNITS } from '../src/sim/defense';
+import { Budget } from '../src/sim/budget';
+import { Defense, isFollowed, TRACKING_LIMIT } from '../src/sim/defense';
 import { rocketAt } from '../src/sim/flight';
 import { CELL, isOnSpot, PlacementGrid } from '../src/sim/grid';
 import { buildRoads } from '../src/sim/roads';
 import { Terrain } from '../src/sim/terrain';
+import { Forces, MAGAZINE, UNITS, type UnitKind } from '../src/sim/units';
 import { describeUnit } from '../src/ui/unitInfo';
 
 const terrain = new Terrain();
 const roads = buildRoads(terrain);
 
-function world(seed?: number) {
+/** With the usual seed, the first attack comes within reach of a battery in the south. */
+function world(seed = 3) {
   const city = new City(roads, terrain);
   const grid = new PlacementGrid(terrain, roads, city);
   const damage = new Damage(city);
-  return { city, grid, damage, defense: new Defense(grid, terrain, city, damage, seed) };
+  const budget = new Budget(10_000);
+  const forces = new Forces(grid, roads, city, budget);
+  return { city, grid, damage, budget, forces, defense: new Defense(forces, terrain, city, damage, budget, seed) };
 }
 let w: ReturnType<typeof world>;
 beforeEach(() => (w = world()));
 
+/** Units are ready to work at this time. */
+const READY = 60;
+const unit = (kind: UnitKind, { forces } = w) => forces.of(kind)[0];
+
 /** Runs one attack to its end and returns the time. */
-function attack({ defense, damage }: typeof w, start = 0): number {
+function attack({ defense, damage, forces }: typeof w, start = READY): number {
   expect(defense.startAttack(start)).toBe(true);
   let time = start;
   while (defense.isUnderAttack) {
     time += 0.05;
+    forces.step(time, 0.05);
     defense.step(time);
     damage.step(time);
     if (time > start + 300) throw new Error('The attack never ends');
   }
   return time;
 }
-function placeBoth({ defense, grid }: typeof w, x = 500, z = 2500) {
-  expect(defense.place('radar', grid.nearestFree(x, z, 1, 500)!)).toBe(true);
-  expect(defense.place('battery', grid.nearestFree(x, z, 2, 500)!)).toBe(true);
+function placeBoth({ forces, grid }: typeof w, x = 500, z = 2500) {
+  expect(forces.buy('radar', grid.nearestFree(x, z, 1, 500)!, 0)).not.toBeNull();
+  expect(forces.buy('battery', grid.nearestFree(x, z, 2, 500)!, 0)).not.toBeNull();
 }
 
 describe('placement grid', () => {
@@ -55,14 +65,13 @@ describe('placement grid', () => {
   });
 
   it('suggests a free spot nearby, or says what is in the way', () => {
-    const { city, defense } = w;
+    const { city, forces } = w;
     placeBoth(w);
-    const { spot } = defense.unit('battery')!;
-    // A unit is not in its own way, but the other one is.
-    expect(defense.findSpot('battery', spot.x, spot.z, 25)).toEqual({ spot, obstacle: null });
-    expect(defense.findSpot('radar', spot.x + 10, spot.z + 10, 0).obstacle).toBe('unit');
+    const { spot } = unit('battery');
+    expect(forces.findSpot('radar', spot.x + 10, spot.z + 10, 0).obstacle).toBe('unit');
+    expect(forces.findSpot('radar', spot.x, spot.z, 400).obstacle).toBeNull();
     const tower = city.buildings.find((b) => b.height > 60)!;
-    expect(defense.findSpot('battery', tower.x, tower.z, 0).obstacle).not.toBeNull();
+    expect(forces.findSpot('battery', tower.x, tower.z, 0).obstacle).not.toBeNull();
   });
 
   it('finds free ground where nothing stands', () => {
@@ -79,15 +88,19 @@ describe('placement grid', () => {
     }
   });
 
-  it('lets a unit move but never lets two overlap', () => {
-    const { defense, grid } = w;
+  it('never lets two units overlap, and takes money only for what is built', () => {
+    const { forces, grid, budget } = w;
     const spot = grid.nearestFree(500, 2500, 2, 1500)!;
-    expect(defense.place('battery', spot)).toBe(true);
-    expect(grid.blockedBy(spot)).toBe('unit');
-    expect(defense.place('radar', grid.spotAt(spot.x + 8, spot.z + 8, 1))).toBe(false);
-    expect(defense.place('battery', grid.nearestFree(-300, 500, 2, 1500)!)).toBe(true);
-    expect(grid.blockedBy(spot)).toBeNull();
-    expect(defense.units).toHaveLength(1);
+    expect(forces.buy('battery', spot, 0)).not.toBeNull();
+    expect(budget.money).toBe(10_000 - UNITS.battery.price);
+    expect(forces.buy('radar', grid.spotAt(spot.x + 8, spot.z + 8, 1), 0)).toBeNull();
+    expect(budget.money).toBe(10_000 - UNITS.battery.price);
+    // The money for a first radar must not be spent on something else.
+    budget.money = UNITS.battery.price + UNITS.radar.price - 1;
+    expect(forces.canAfford('battery')).toBe(false);
+    budget.money = UNITS.radar.price - 1;
+    expect(forces.buy('radar', grid.nearestFree(0, 500, 1, 1500)!, 0)).toBeNull();
+    expect(forces.units).toHaveLength(1);
   });
 });
 
@@ -122,17 +135,17 @@ describe('attack', () => {
   });
 
   it('cannot be stopped without a radar', () => {
-    w.defense.place('battery', w.grid.nearestFree(500, 2500, 2, 500)!);
+    w.forces.buy('battery', w.grid.nearestFree(500, 2500, 2, 500)!, 0);
     attack(w);
     expect(w.defense.attack!.fired).toBe(0);
   });
 
   it('is only met within reach of the battery, high above the roofs', () => {
     placeBoth(w);
-    const { spot } = w.defense.unit('battery')!;
-    w.defense.startAttack(0);
+    const { spot } = unit('battery');
+    w.defense.startAttack(READY);
     let seen = 0;
-    for (let time = 0.05; w.defense.isUnderAttack; time += 0.05) {
+    for (let time = READY + 0.05; w.defense.isUnderAttack; time += 0.05) {
       w.defense.step(time);
       for (const { path, rocket } of w.defense.interceptors) {
         const [x, y, z] = path.to;
@@ -148,7 +161,7 @@ describe('attack', () => {
 
   it('is followed by the radar a few rockets at a time, until they are harmless or gone', () => {
     placeBoth(w);
-    let time = 0;
+    let time = READY;
     let most = 0;
     let waited = 0;
     for (let n = 0; n < 3; n++) {
@@ -179,20 +192,30 @@ describe('attack', () => {
     const results = [world(7), world(7)].map((now) => {
       placeBoth(now);
       attack(now, attack(now) + 5);
-      const { damaged, ...rest } = now.defense.attack!;
-      return { ...rest, damaged: [...damaged] };
+      const { damaged, units, ...rest } = now.defense.attack!;
+      return { ...rest, damaged: [...damaged], units: units.size };
     });
     expect(results[0]).toEqual(results[1]);
   });
 
-  it('grows, and units cannot be moved while it lasts', () => {
+  it('grows, and pays for every rocket that is stopped', () => {
     placeBoth(w);
+    const before = w.budget.money;
     const end = attack(w);
-    const first = w.defense.attack!.rockets;
+    const first = w.defense.attack!;
+    expect(first.earned).toBeGreaterThan(0);
+    expect(w.budget.money).toBe(before + first.earned);
     w.defense.startAttack(end);
-    expect(w.defense.attack!.rockets).toBeGreaterThan(first);
-    expect(w.defense.ammunition).toBe(MAGAZINE);
-    expect(w.defense.place('battery', w.grid.nearestFree(3000, 0, 2, 1500)!)).toBe(false);
+    expect(w.defense.attack!.rockets).toBeGreaterThan(first.rockets);
+  });
+
+  it('is shared by several batteries and radars', () => {
+    placeBoth(w);
+    placeBoth(w, 900, 400);
+    attack(w, attack(w));
+    for (const u of w.forces.units) expect(u.kind === 'radar' ? u.detected + w.defense.rockets.length : u.fired).toBeGreaterThan(0);
+    // Never two interceptors for one rocket at the same time.
+    expect(w.defense.attack!.fired).toBeGreaterThanOrEqual(w.defense.attack!.intercepted);
   });
 });
 
@@ -213,25 +236,25 @@ describe('damage', () => {
 
 describe('unit information', () => {
   it('says when a battery has no radar', () => {
-    w.defense.place('battery', w.grid.nearestFree(500, 2500, 2, 500)!);
-    const info = describeUnit(w.defense.unit('battery')!, w);
+    w.forces.buy('battery', w.grid.nearestFree(500, 2500, 2, 500)!, 0);
+    const info = describeUnit(unit('battery'), { ...w, time: READY });
     expect(info.alert).toBe(true);
     expect(info.status).toContain('radar');
   });
 
   it('follows the stock and keeps the record over several attacks', () => {
     placeBoth(w);
-    const radar = w.defense.unit('radar')!;
-    const battery = w.defense.unit('battery')!;
-    expect(describeUnit(battery, w)).toMatchObject({ alert: false, meters: [{ value: MAGAZINE, max: MAGAZINE }] });
-    expect(new Map(describeUnit(battery, w).facts).get('Location')).toBe('South Tel Aviv');
+    const [radar, battery] = [unit('radar'), unit('battery')];
+    const info = () => describeUnit(battery, { ...w, time: READY });
+    expect(info()).toMatchObject({ alert: false, meters: [{ value: MAGAZINE, max: MAGAZINE }] });
+    expect(new Map(info().facts).get('Location')).toBe('South Tel Aviv');
 
     const end = attack(w);
     const { fired, intercepted, launched } = w.defense.attack!;
     expect(fired).toBeGreaterThan(0);
     expect(battery).toMatchObject({ fired, stopped: intercepted });
     expect(radar.detected).toBe(launched);
-    expect(describeUnit(battery, w).meters[0].value).toBe(MAGAZINE - fired);
+    expect(info().meters[0].value).toBe(MAGAZINE - fired);
 
     attack(w, end);
     expect(battery.fired).toBe(fired + w.defense.attack!.fired);

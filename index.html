@@ -15,7 +15,15 @@
       <h1>Shield City</h1>
       <div id="side">
         <section id="defense" aria-label="Defenses">
+          <div id="status">
+            <div><small>Money</small><b id="money"></b></div>
+            <div class="meter"><span>City strength</span><span id="strength"></span><i id="strength-bar"></i></div>
+          </div>
           <div id="units"></div>
+          <div id="orders">
+            <button id="load-all"></button>
+            <button id="repair-city" aria-pressed="false"></button>
+          </div>
           <button id="attack">Start attack</button>
           <div id="report" hidden></div>
         </section>
@@ -26,6 +34,8 @@
             <button id="info-show">Close-up</button>
             <button id="info-range">Range</button>
             <button id="info-move">Move</button>
+            <button id="info-load"></button>
+            <button id="info-repair"></button>
           </div>
         </section>
       </div>
@@ -48,6 +58,14 @@
         <span><b>Drag</b> move</span><span><b>Scroll</b> zoom</span><span><b>Right-drag</b> look around</span>
         <button id="help-close" aria-label="Hide help">Got it</button>
       </p>
+      <section id="outcome" role="dialog" aria-labelledby="outcome-title" hidden>
+        <h2 id="outcome-title"></h2>
+        <p id="outcome-text"></p>
+        <div class="actions">
+          <button id="outcome-continue">Keep playing</button>
+          <button id="outcome-restart">New game</button>
+        </div>
+      </section>
       <pre id="stats" hidden></pre>
       <div id="tooltip" role="tooltip" hidden></div>
     </div>

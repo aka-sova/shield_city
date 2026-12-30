@@ -6,8 +6,9 @@ import {
   Mesh,
   type Material,
 } from 'three';
-import { LAUNCHERS, type UnitKind } from '../sim/defense';
+import { LAUNCHERS } from '../sim/defense';
 import { TURN } from '../sim/roads';
+import type { UnitKind } from '../sim/units';
 import { worldMaterial } from './atmosphere';
 import { shadedShape } from './buildings';
 
@@ -99,6 +100,28 @@ const radarPanel = () =>
     .box(-0.5, 0, 0, [0.6, 2, 1.2], STEEL)
     .build();
 
+/** A loaded lorry on the way to another place. */
+export const lorryGeometry = () =>
+  new Model()
+    .truck(0, 0, 10)
+    .box(-1.4, 1.35, 0, [6.4, 2.2, 2.5], OLIVE)
+    .box(-1.4, 3.55, 0, [6, 0.25, 2.2], SAND)
+    .build();
+
+/** A yellow tower crane, 30 m high. */
+export const craneGeometry = () => {
+  const YELLOW: Shade = [0.75, 0.46, 0.04];
+  return new Model()
+    .box(0, 0, 0, [3.4, 0.8, 3.4], STEEL)
+    .box(0, 0.8, 0, [1.1, 28, 1.1], YELLOW)
+    .box(8.5, 26.6, 0, [22, 0.8, 0.8], YELLOW)
+    .box(-4.5, 25.6, 0, [2.6, 2, 1.6], STEEL)
+    .box(0.9, 24.4, 0.9, [1.6, 2, 1.4], STEEL)
+    .box(12, 15, 0, [0.12, 11.6, 0.12], DARK)
+    .box(12, 14, 0, [1.6, 1.1, 1.6], STEEL)
+    .build();
+};
+
 export interface UnitModel {
   group: Group;
   update(time: number): void;
@@ -130,7 +153,7 @@ export function createUnitModel(kind: UnitKind, material: Material = unitMateria
   return { group, update: (time) => (panel.rotation.y = -time * 1.5) };
 }
 
-const unitMaterial = () =>
+export const unitMaterial = () =>
   worldMaterial('unit', { vertexColors: true }, {
     emissive: 'totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.45) * 0.45 * uNight;',
   });

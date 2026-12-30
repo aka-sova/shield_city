@@ -19,23 +19,29 @@ import {
   type Texture,
 } from 'three';
 import type { GraphicsSettings } from '../settings';
-import { isFollowed, UNITS, type Blast, type Rocket, type Unit } from '../sim/defense';
+import { isFollowed, type Blast, type Rocket } from '../sim/defense';
 import type { Fire } from '../sim/damage';
 import { interceptorAt, rocketAt, type Point } from '../sim/flight';
 import { hash2, smoothstep } from '../sim/noise';
 import { Random } from '../sim/random';
 import type { Simulation } from '../sim/simulation';
+import { convoyAt, isDisabled, isDriving, UNITS, type Unit } from '../sim/units';
 import { world, worldMaterial } from './atmosphere';
 import { shadedShape, type CityView } from './buildings';
 import { Beams, RangeDome } from './coverage';
 import { Particles, Trails } from './particles';
 import { PlanningView, RangeRing, type Plan } from './planning';
-import { createUnitModel, type UnitModel } from './units';
+import { craneGeometry, createUnitModel, lorryGeometry, unitMaterial, type UnitModel } from './units';
 
-const MISSILES = 80;
+const MISSILES = 200;
+const LORRIES = 64;
+const CRANES = 8;
 const RUINS = 400;
 const SCARS = 200;
 const COLLAPSE_TIME = 1.7;
+const REBUILDING_TIME = 4;
+/** Seconds after which nothing is left of a rocket's smoke. */
+const SMOKE_TIME = 20;
 /** Seconds that a rocket's motor burns after its launch. */
 const BURN_TIME = 4;
 /** Fires drawn at the same time; the closest ones win. */
@@ -145,18 +151,25 @@ export class BattleView {
   private readonly missiles: InstancedMesh;
   private readonly rubble: InstancedMesh;
   private readonly scars: InstancedMesh;
+  private readonly lorries: InstancedMesh;
+  private readonly cranes: InstancedMesh;
   private readonly targets: InstancedMesh;
   private readonly planning: PlanningView;
-  private readonly rings: RangeRing[];
-  private readonly domes = [new RangeDome(), new RangeDome()];
+  /** One for each unit. */
+  private readonly rings: RangeRing[] = [];
+  private readonly domes: RangeDome[] = [];
   private readonly beams = new Beams();
   private readonly models = new Map<Unit, { model: UnitModel; key: string }>();
   private seenEvents = 0;
   private seenTrees = 0;
   private lastScar = -1;
   private scarCount = 0;
-  /** Buildings that are falling right now. */
-  private collapsing: { building: number; start: number; standing: number; ruin: number; height: number }[] = [];
+  /** Buildings that fall or rise right now: from one share of their height to another. */
+  private changing: { building: number; start: number; from: number; to: number; ruin: number; rubble: number }[] = [];
+  /** Place of each ruin in `rubble`, the share of the building that stands, and places that are free again. */
+  private readonly ruins = new Map<number, { ruin: number; standing: number; rubble: number }>();
+  private readonly freeRuins: number[] = [];
+  private cranesKey = '';
   private readonly matrix = new Matrix4();
   private readonly quaternion = new Quaternion();
   private readonly vector = new Vector3();
@@ -173,7 +186,6 @@ export class BattleView {
     this.fire = new Particles('fire', noise);
     this.trails = new Trails(noise);
     this.planning = new PlanningView(sim.grid, sim.terrain);
-    this.rings = [new RangeRing(sim.terrain), new RangeRing(sim.terrain)];
     const instanced = (geometry: BufferGeometry, material: ConstructorParameters<typeof InstancedMesh>[1], count: number) => {
       const mesh = new InstancedMesh(geometry, material, count);
       mesh.setColorAt(0, new Color(1, 1, 1));
@@ -193,6 +205,9 @@ export class BattleView {
       RUINS,
     );
     this.rubble.castShadow = this.rubble.receiveShadow = true;
+    this.lorries = instanced(lorryGeometry(), unitMaterial(), LORRIES);
+    this.cranes = instanced(craneGeometry(), unitMaterial(), CRANES);
+    this.lorries.castShadow = this.cranes.castShadow = true;
     this.scars = instanced(
       new CircleGeometry(1, 20).rotateX(-Math.PI / 2),
       worldMaterial(
@@ -241,8 +256,8 @@ export class BattleView {
       this.markers.points,
       this.planning.group,
       this.beams.mesh,
-      ...this.rings.map((r) => r.mesh),
-      ...this.domes.map((d) => d.mesh),
+      this.lorries,
+      this.cranes,
     );
   }
 
@@ -256,10 +271,11 @@ export class BattleView {
     pixelRatio: number,
   ): void {
     this.hasChanged = false;
-    const { defense, damage } = this.sim;
+    const { defense, damage, forces } = this.sim;
     this.updateUnits(plan, focus, distance, time, graphics.coverage);
     this.planning.update(plan, camera, time, graphics.coverage);
     this.updateBuildings(time);
+    this.updateCranes(time);
 
     // Fewer particles when effects are off, but everything stays visible.
     const quality = graphics.effects ? 1 : 0.35;
@@ -275,6 +291,12 @@ export class BattleView {
       .sort((a, b) => away(a) - away(b))
       .slice(0, graphics.effects ? FIRES : FIRES / 3)
       .forEach((fire) => this.drawFire(fire, time, quality));
+    // Units that are out of action burn until somebody repairs them.
+    for (const unit of forces.units) {
+      if (!isDisabled(unit) || unit.isRepairing || isDriving(unit)) continue;
+      const { x, y, z } = unit.spot;
+      this.drawFire({ building: -1, x, y: y + 2, z, size: 7, start: time - 60, end: time + 60 }, time, quality);
+    }
     this.smoke.finish(camera);
     this.fire.finish(camera);
     this.trails.finish();
@@ -283,36 +305,54 @@ export class BattleView {
   }
 
   private updateUnits(plan: Plan | null, focus: ReadonlyMap<Unit, number>, distance: number, time: number, withDomes: boolean): void {
-    const { defense, city } = this.sim;
-    for (const shape of [...this.rings, ...this.domes]) shape.hide();
-    defense.units.forEach((unit, i) => {
-      const { spot } = unit;
-      const key = `${spot.i},${spot.j}`;
+    const { forces, city, terrain } = this.sim;
+    let lorries = 0;
+    forces.units.forEach((unit, i) => {
+      const { spot, move } = unit;
+      const driving = isDriving(unit);
+      const key = driving ? '' : `${spot.i},${spot.j}`;
       let entry = this.models.get(unit);
       if (!entry) {
         entry = { model: createUnitModel(unit.kind), key: '' };
         this.models.set(unit, entry);
-        this.group.add(entry.model.group);
+        this.rings[i] = new RangeRing(terrain);
+        this.domes[i] = new RangeDome();
+        this.group.add(entry.model.group, this.rings[i].mesh, this.domes[i].mesh);
       }
+      const { group } = entry.model;
       if (entry.key !== key) {
-        const { position } = entry.model.group;
-        this.refresh(position.x, position.z);
-        this.refresh(spot.x, spot.z);
-        position.set(spot.x, spot.y + 0.1, spot.z);
+        // The small things in the street make room for it, and come back when it has left.
+        if (entry.key) this.refresh(group.position.x, group.position.z);
+        if (key) this.refresh(spot.x, spot.z);
+        group.position.set(spot.x, spot.y + 0.1, spot.z);
         entry.key = key;
         this.hasChanged = true;
       }
-      // Hidden while the player looks for a new place for it.
-      entry.model.group.visible = plan?.kind !== unit.kind;
-      entry.model.update(time);
+      group.visible = !driving;
+      entry.model.update(isDisabled(unit) || move || time < unit.readyAt ? 0 : time);
+      if (driving) {
+        const count = unit.kind === 'battery' ? 5 : 2;
+        // Larger than life from afar, like everything that matters.
+        const size = Math.min(Math.max(distance / 900, 1), 5);
+        for (let n = 0; n < count && lorries < LORRIES; n++) {
+          const at = convoyAt(move!, time, n * 17 * size);
+          this.quaternion.setFromAxisAngle(this.vector.set(0, 1, 0), at.angle);
+          this.matrix.compose(this.vector.set(at.x, at.y + 0.3, at.z), this.quaternion, this.scale.setScalar(size));
+          this.lorries.setMatrixAt(lorries++, this.matrix);
+        }
+      }
       const { range } = UNITS[unit.kind];
-      if (plan?.kind !== unit.kind && (plan || focus.has(unit))) {
+      this.rings[i].hide();
+      this.domes[i].hide();
+      if (plan || focus.has(unit)) {
         this.rings[i].show(spot.x, spot.z, range, UNIT_RING, plan ? 0.5 : 0.8, distance);
         if (withDomes && !plan) this.domes[i].show(spot, range, UNIT_RING, focus.get(unit));
       }
     });
-    for (; this.seenTrees < defense.clearedTrees.length; this.seenTrees++) {
-      const tree = defense.clearedTrees[this.seenTrees];
+    this.lorries.count = lorries;
+    this.lorries.instanceMatrix.needsUpdate = true;
+    for (; this.seenTrees < forces.clearedTrees.length; this.seenTrees++) {
+      const tree = forces.clearedTrees[this.seenTrees];
       this.city.removeTree(tree, city.trees[tree]);
     }
   }
@@ -324,29 +364,67 @@ export class BattleView {
       const b = city.buildings[building];
       this.city.blacken(building, b, amount);
       this.hasChanged = true;
-      if (standing === 1) continue;
-      this.collapsing.push({ building, start, standing, ruin: this.rubble.count, height: b.height });
-      if (this.rubble.count < RUINS) this.rubble.count++;
-      this.refresh(b.x, b.z);
+      const ruined = this.ruins.get(building);
+      if (standing < 1 && !ruined) {
+        // `height` is what is left of the building.
+        const ruin = this.freeRuins.pop() ?? this.rubble.count;
+        if (ruin < RUINS && ruin === this.rubble.count) this.rubble.count++;
+        const entry = { ruin, standing, rubble: b.height };
+        this.ruins.set(building, entry);
+        this.changing = this.changing.filter((c) => c.building !== building);
+        this.changing.push({ building, start, from: 1, to: standing, ruin, rubble: entry.rubble });
+        this.refresh(b.x, b.z);
+      } else if (standing === 1 && ruined) {
+        this.changing = this.changing.filter((c) => c.building !== building);
+        this.changing.push({ building, start, from: ruined.standing, to: 1, ...ruined });
+        this.ruins.delete(building);
+        this.refresh(b.x, b.z);
+      }
     }
-    for (const c of this.collapsing) {
-      const t = smoothstep(0, 1, (time - c.start) / COLLAPSE_TIME);
+    for (const c of this.changing) {
+      const isFalling = c.to < c.from;
+      const t = smoothstep(0, 1, (time - c.start) / (isFalling ? COLLAPSE_TIME : REBUILDING_TIME));
       const b = city.buildings[c.building];
-      this.city.lower(c.building, b, 1 - (1 - c.standing) * t * t);
+      this.city.lower(c.building, b, c.from + (c.to - c.from) * (isFalling ? t * t : t));
       if (c.ruin < RUINS) {
+        const heap = isFalling ? t : 1 - t;
         this.quaternion.setFromAxisAngle(this.vector.set(0, 1, 0), b.angle);
         this.matrix.compose(
           this.vector.set(b.x, b.y, b.z),
           this.quaternion,
-          this.scale.set(b.width * 1.15, Math.max(0.01, (c.height + 2.5) * 1.25 * t), b.depth * 1.15),
+          this.scale.set(b.width * 1.15 * (heap > 0 ? 1 : 0.001), Math.max(0.01, (c.rubble + 2.5) * 1.25 * heap), b.depth * 1.15),
         );
         this.rubble.setMatrixAt(c.ruin, this.matrix);
         this.rubble.setColorAt(c.ruin, new Color(0x9a9184).multiplyScalar(0.8 + 0.3 * b.tint));
         this.rubble.instanceMatrix.needsUpdate = this.rubble.instanceColor!.needsUpdate = true;
+        if (!isFalling && t === 1) this.freeRuins.push(c.ruin);
       }
       this.hasChanged = true;
     }
-    this.collapsing = this.collapsing.filter((c) => time < c.start + COLLAPSE_TIME);
+    this.changing = this.changing.filter((c) => time < c.start + (c.to < c.from ? COLLAPSE_TIME : REBUILDING_TIME));
+  }
+
+  /** A crane stands beside every building that a crew repairs, and slowly turns. */
+  private updateCranes(time: number): void {
+    const { crews, city } = this.sim;
+    const jobs = crews.jobs.slice(0, CRANES);
+    jobs.forEach(({ building, start }, i) => {
+      const b = city.buildings[building];
+      const size = Math.min(Math.max((b.height + 14) / 30, 0.8), 5);
+      const reach = b.width / 2 + 2 * size;
+      this.quaternion.setFromAxisAngle(this.vector.set(0, 1, 0), b.angle + Math.PI + Math.sin((time - start) * 0.5) * 0.7);
+      this.matrix.compose(
+        this.vector.set(b.x + Math.cos(b.angle) * reach, b.y, b.z - Math.sin(b.angle) * reach),
+        this.quaternion,
+        this.scale.setScalar(size),
+      );
+      this.cranes.setMatrixAt(i, this.matrix);
+    });
+    this.cranes.count = jobs.length;
+    this.cranes.instanceMatrix.needsUpdate = true;
+    const key = jobs.map((j) => j.building).join();
+    if (key !== this.cranesKey) this.hasChanged = true;
+    this.cranesKey = key;
   }
 
   private drawBeams(time: number, isOn: boolean): void {
@@ -383,7 +461,7 @@ export class BattleView {
       const at = (t: number) => rocketAt(rocket.path, t);
       const { start } = rocket.path;
       const end = rocket.state === 'flying' ? time : Math.min(time, rocket.ended);
-      this.trails.add(at, start, Math.min(end, start + BURN_TIME), time, (age) => [4 + age * 2.2, 0.75 * Math.max(0, 1 - age / 20)]);
+      if (time < start + BURN_TIME + SMOKE_TIME) this.trails.add(at, start, Math.min(end, start + BURN_TIME), time, (age) => [4 + age * 2.2, 0.75 * Math.max(0, 1 - age / SMOKE_TIME)]);
       if (rocket.state !== 'flying') continue;
       const here = at(time);
       const away = distanceTo(here);

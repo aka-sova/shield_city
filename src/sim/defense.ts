@@ -1,29 +1,12 @@
+import { REWARD, type Budget } from './budget';
 import type { City } from './city';
 import type { Damage } from './damage';
 import { interceptorAt, interceptorPath, rocketAt, type InterceptorPath, type Point, type RocketPath } from './flight';
-import { fromGrid } from './roads';
-import { isOnSpot, type Obstacle, type PlacementGrid, type Spot } from './grid';
 import { Random } from './random';
+import { fromGrid } from './roads';
 import type { Terrain } from './terrain';
+import { isWorking, MAGAZINE, UNITS, type Forces, type Unit } from './units';
 import { SETTLEMENTS } from './world';
-
-export type UnitKind = 'radar' | 'battery';
-
-export const UNITS: Record<UnitKind, { name: string; size: number; range: number }> = {
-  /** Sees rockets this far away. */
-  radar: { name: 'Radar', size: 1, range: 14_000 },
-  /** Its interceptors fly this far. */
-  battery: { name: 'Battery', size: 2, range: 6000 },
-};
-
-export interface Unit {
-  kind: UnitKind;
-  spot: Spot;
-  /** What the unit did since it was built. */
-  detected: number;
-  fired: number;
-  stopped: number;
-}
 
 const ROCKET_FLIGHT = 60;
 const ROCKET_RANGE = 33_000;
@@ -34,7 +17,6 @@ export const TRACKING_LIMIT = 8;
 /** A rocket is a danger if it falls this close to a building. */
 const DANGER_RADIUS = 35;
 
-export const MAGAZINE = 20;
 const FIRE_INTERVAL = 0.7;
 const INTERCEPTOR_SPEED = 750;
 /** Interceptions lower than this would shower the city with debris. */
@@ -42,6 +24,15 @@ const LOWEST_INTERCEPTION = 350;
 const HIT_CHANCE = 0.9;
 /** The launch rails, relative to the centre of the battery along the grid. */
 export const LAUNCHERS: [along: number, across: number][] = [[-11, -9], [-11, 9], [11, 9]];
+
+/** Rockets in the first attack, how many more come each time, and the most there can be. */
+const FIRST_ATTACK = 11;
+const GROWTH = 6;
+const MOST_ROCKETS = 90;
+/** From this attack on, the enemy may find batteries that fired, and then aims some rockets at them. */
+const FIRST_SPOTTING = 2;
+const SPOTTING_CHANCE = 0.5;
+const ROCKETS_PER_BATTERY = 4;
 
 /** How long finished things stay in the lists, so that their smoke can drift away. */
 const AFTERMATH = 16;
@@ -87,9 +78,8 @@ export interface Blast {
 
 export interface Attack {
   number: number;
-  /** The part of the city that most rockets are aimed at. */
-  area: string;
-  target: { x: number; z: number };
+  /** The parts of the city that most rockets are aimed at. */
+  areas: { name: string; x: number; z: number }[];
   /** Where the rockets are launched. */
   origin: { x: number; z: number };
   rockets: number;
@@ -101,33 +91,36 @@ export interface Attack {
   fired: number;
   damaged: Set<number>;
   destroyed: number;
+  /** Money for the rockets that were stopped. */
+  earned: number;
+  /** Units that were hit. */
+  units: Set<Unit>;
   start: number;
   /** Null while the attack goes on. */
   end: number | null;
 }
 
-/** Rockets, and the units that stop them. */
+/** Attacks, and how the units stop them. */
 export class Defense {
-  readonly units: Unit[] = [];
   rockets: Rocket[] = [];
   interceptors: Interceptor[] = [];
   blasts: Blast[] = [];
   /** The current attack, or the last one. */
   attack: Attack | null = null;
-  /** Interceptors ready to launch. */
-  ammunition = MAGAZINE;
-  /** Trees removed to make room for units; only ever grows. */
-  readonly clearedTrees: number[] = [];
+  /** Batteries that the enemy found, where they stood at that moment. */
+  spotted: { x: number; z: number }[] = [];
   private readonly rng: Random;
   private launches: { time: number; path: RocketPath }[] = [];
-  private nextShot = 0;
+  /** Batteries that fired in this attack. */
+  private readonly fought = new Set<Unit>();
   private ids = 0;
 
   constructor(
-    private readonly grid: PlacementGrid,
+    private readonly forces: Forces,
     private readonly terrain: Terrain,
     private readonly city: City,
     private readonly damage: Damage,
+    private readonly budget: Budget,
     seed = 909,
   ) {
     this.rng = new Random(seed);
@@ -137,60 +130,29 @@ export class Defense {
     return this.attack !== null && this.attack.end === null;
   }
 
-  unit(kind: UnitKind): Unit | undefined {
-    return this.units.find((u) => u.kind === kind);
-  }
-
-  unitAt(x: number, z: number, margin = 0): Unit | undefined {
-    return this.units.find((u) => isOnSpot(u.spot, x, z, margin));
-  }
-
-  /** The best spot for a unit near a place: a free one if there is any within `reach`. */
-  findSpot(kind: UnitKind, x: number, z: number, reach: number): { spot: Spot; obstacle: Obstacle | null } {
-    // A unit does not block itself when it moves by a few metres.
-    const current = this.unit(kind);
-    if (current) this.grid.release(current.spot);
-    const { size } = UNITS[kind];
-    const free = this.grid.nearestFree(x, z, size, reach);
-    const spot = free ?? this.grid.spotAt(x, z, size);
-    const obstacle = free ? null : this.grid.blockedBy(spot);
-    if (current) this.grid.occupy(current.spot);
-    return { spot, obstacle };
-  }
-
-  /** Places a unit, or moves it if it is already on the map. Not possible during an attack. */
-  place(kind: UnitKind, spot: Spot): boolean {
-    if (this.isUnderAttack) return false;
-    const current = this.unit(kind);
-    if (current) this.grid.release(current.spot);
-    if (spot.size !== UNITS[kind].size || this.grid.blockedBy(spot)) {
-      if (current) this.grid.occupy(current.spot);
-      return false;
-    }
-    this.grid.occupy(spot);
-    if (current) current.spot = spot;
-    else this.units.push({ kind, spot, detected: 0, fired: 0, stopped: 0 });
-    this.city.trees.forEach((tree, i) => {
-      if (isOnSpot(spot, tree.x, tree.z, tree.size * 0.3)) this.clearedTrees.push(i);
-    });
-    return true;
-  }
-
-  /** Rockets are launched in the south, most of them at one part of the city. */
+  /** Rockets are launched in the south, most of them at one part of the city, or a few of them later on. */
   startAttack(time: number): boolean {
     if (this.isUnderAttack) return false;
     const { rng } = this;
-    const areas = SETTLEMENTS.filter((s) => Math.hypot(s.x, s.z) < 7500);
-    const area = areas[rng.int(areas.length)];
     const number = (this.attack?.number ?? 0) + 1;
-    const rockets = Math.min(30, 8 + 3 * number);
+    const possible = SETTLEMENTS.filter((s) => Math.hypot(s.x, s.z) < 7500);
+    const areas = Array.from({ length: number < 4 ? 1 : number < 8 ? 2 : 3 }, () => possible.splice(rng.int(possible.length), 1)[0]);
+    const rockets = Math.min(MOST_ROCKETS, FIRST_ATTACK + GROWTH * (number - 1));
+    /** Rockets aimed at batteries, spread over the attack. */
+    const aimed = this.spotted.slice(0, 3).flatMap((place) => Array.from({ length: ROCKETS_PER_BATTERY }, () => place));
+    this.spotted = [];
     const bearing = rng.range(-0.25, 0.4);
     let delay = 1;
     for (let i = 0; i < rockets; i++) {
       // Rockets come in groups with pauses between them.
       delay += rng.chance(0.25) ? rng.range(2, 5) : rng.range(0.25, 0.9);
       const stray = rng.chance(0.3);
-      const at = stray ? { x: rng.range(-6000, 6000), z: rng.range(-5000, 9000), radius: 1500 } : area;
+      const battery = i % 3 === 2 ? aimed.pop() : undefined;
+      const at = battery
+        ? { ...battery, radius: 110 }
+        : stray
+          ? { x: rng.range(-6000, 6000), z: rng.range(-5000, 9000), radius: 1500 }
+          : areas[rng.int(areas.length)];
       const direction = rng.range(0, 2 * Math.PI);
       const d = Math.sqrt(rng.next()) * at.radius * 0.95;
       const x = at.x + Math.cos(direction) * d;
@@ -209,11 +171,9 @@ export class Defense {
         },
       });
     }
-    this.ammunition = MAGAZINE;
     this.attack = {
       number,
-      area: area.name,
-      target: { x: area.x, z: area.z },
+      areas: areas.map(({ name, x, z }) => ({ name, x, z })),
       origin: { x: Math.sin(bearing) * ROCKET_RANGE, z: Math.cos(bearing) * ROCKET_RANGE },
       rockets,
       launched: 0,
@@ -223,6 +183,8 @@ export class Defense {
       fired: 0,
       damaged: new Set(),
       destroyed: 0,
+      earned: 0,
+      units: new Set(),
       start: time,
       end: null,
     };
@@ -246,14 +208,13 @@ export class Defense {
       });
       this.attack!.launched++;
     }
-    const radar = this.unit('radar');
     for (const rocket of this.rockets) {
       if (rocket.state !== 'flying') continue;
       rocket.previous = rocket.position;
       rocket.position = rocketAt(rocket.path, time);
       this.checkImpact(rocket, time);
     }
-    if (radar) this.watch(radar, time);
+    this.watch(time);
     this.fire(time);
     for (const interceptor of this.interceptors) {
       if (interceptor.state === 'flying' && time >= interceptor.path.start + interceptor.path.duration) this.meet(interceptor, time);
@@ -270,35 +231,62 @@ export class Defense {
       ![...this.rockets, ...this.interceptors].some((o) => o.state === 'flying')
     ) {
       attack.end = time;
+      this.spot(attack.number);
     }
   }
 
-  /** The radar finds every rocket within its range, but can only follow some of them. */
-  private watch(radar: Unit, time: number): void {
-    const { x, y, z } = radar.spot;
-    const distanceTo = ({ position: [rx, ry, rz] }: Rocket) => Math.hypot(rx - x, ry - y, rz - z);
-    const waiting: Rocket[] = [];
-    let followed = 0;
+  /** The enemy finds some of the batteries by the smoke of their launches. */
+  private spot(number: number): void {
+    for (const unit of this.forces.of('battery')) {
+      const isFound = number >= FIRST_SPOTTING && this.fought.has(unit) && this.rng.chance(SPOTTING_CHANCE);
+      // Once found, a battery stays known until it moves.
+      unit.isSpotted = !unit.move && (unit.isSpotted || isFound);
+      if (!unit.isSpotted) continue;
+      this.spotted.push({ x: unit.spot.x, z: unit.spot.z });
+    }
+    this.fought.clear();
+  }
+
+  /** Radars find every rocket within their range, but each can only follow some of them. */
+  private watch(time: number): void {
+    /** How many rockets each radar follows. */
+    const load = new Map(this.forces.of('radar').filter((u) => isWorking(u, time)).map((u) => [u, 0]));
+    const distance = ({ spot: { x, y, z } }: Unit, { position: [rx, ry, rz] }: Rocket) => Math.hypot(rx - x, ry - y, rz - z);
+    const sees = (radar: Unit, rocket: Rocket) => distance(radar, rocket) < UNITS.radar.range;
+    const waiting: { rocket: Rocket; radars: Unit[]; away: number }[] = [];
     for (const rocket of this.rockets) {
       const { tracking } = rocket;
-      const isVisible = rocket.state === 'flying' && distanceTo(rocket) < UNITS.radar.range;
-      if (isVisible && rocket.detected === null) {
+      const isFlying = rocket.state === 'flying';
+      const radars = isFlying ? [...load.keys()].filter((r) => sees(r, rocket)) : [];
+      if (radars.length > 0 && rocket.detected === null) {
         rocket.detected = time;
-        radar.detected++;
+        radars[0].detected++;
       }
       if (tracking && tracking.until === null) {
-        if (rocket.danger === null && time > tracking.since + TRACKING_TIME) {
-          const [tx, , tz] = rocket.path.to;
-          rocket.danger = this.city.near(tx, tz, DANGER_RADIUS).length > 0;
-        }
+        const { radar } = tracking;
+        if (rocket.danger === null && time > tracking.since + TRACKING_TIME) rocket.danger = this.isDangerous(rocket);
         // Harmless rockets need no more attention.
-        if (!isVisible || rocket.danger === false) tracking.until = time;
-        else followed++;
-      } else if (isVisible && rocket.danger !== false) waiting.push(rocket);
+        if (!radars.includes(radar) || rocket.danger === false) tracking.until = time;
+        else load.set(radar, load.get(radar)! + 1);
+      } else if (radars.length > 0 && rocket.danger !== false) {
+        waiting.push({ rocket, radars, away: Math.min(...radars.map((r) => distance(r, rocket))) });
+      }
     }
-    if (waiting.length === 0 || followed >= TRACKING_LIMIT) return;
-    waiting.sort((a, b) => distanceTo(a) - distanceTo(b));
-    for (const rocket of waiting.slice(0, TRACKING_LIMIT - followed)) rocket.tracking = { radar, since: time, until: null };
+    waiting.sort((a, b) => a.away - b.away);
+    for (const { rocket, radars } of waiting) {
+      const radar = radars.reduce((a, b) => (load.get(b)! < load.get(a)! ? b : a));
+      if (load.get(radar)! >= TRACKING_LIMIT) continue;
+      load.set(radar, load.get(radar)! + 1);
+      rocket.tracking = { radar, since: time, until: null };
+    }
+  }
+
+  /** Whether a rocket will hit a building or a unit. */
+  private isDangerous({ path: { to: [x, , z] } }: Rocket): boolean {
+    return (
+      this.city.near(x, z, DANGER_RADIUS).length > 0 ||
+      this.forces.units.some((u) => !u.move && Math.hypot(u.spot.x - x, u.spot.z - z) < DANGER_RADIUS)
+    );
   }
 
   private checkImpact(rocket: Rocket, time: number): void {
@@ -318,7 +306,9 @@ export class Defense {
       rocket.position = [x, y, z];
       const attack = this.attack!;
       const affected = this.damage.explode(x, y, z, time);
-      if (affected.length > 0) attack.hits++;
+      const units = this.forces.explode(x, y, z);
+      for (const unit of units) attack.units.add(unit);
+      if (affected.length > 0 || units.length > 0) attack.hits++;
       else attack.harmless++;
       for (const { building: index, destroyed } of affected) {
         attack.damaged.add(index);
@@ -336,16 +326,24 @@ export class Defense {
     this.blasts.push({ id: this.ids++, kind, x, y, z, time, size });
   }
 
-  /** The battery engages by itself: the most urgent danger first, one interceptor at a time for each. */
+  /** Batteries engage by themselves: the most urgent danger first, one interceptor at a time for each. */
   private fire(time: number): void {
-    const battery = this.unit('battery');
-    if (!battery || this.ammunition === 0 || time < this.nextShot) return;
+    const batteries = this.forces
+      .of('battery')
+      .filter((u) => u.ammunition > 0 && !u.isLoading && time >= u.nextShot && isWorking(u, time));
+    if (batteries.length === 0) return;
     const dangers = this.rockets
       .filter((r) => isFollowed(r) && r.danger && !r.target)
       .sort((a, b) => a.path.start + a.path.duration - b.path.start - b.path.duration);
+    // The fullest battery goes first, so that they share the work.
+    for (const battery of batteries.sort((a, b) => b.ammunition - a.ammunition)) this.engage(battery, dangers, time);
+  }
+
+  private engage(battery: Unit, dangers: Rocket[], time: number): void {
+    const launcher = (MAGAZINE - battery.ammunition) % LAUNCHERS.length;
+    const from = launchPoint(battery, launcher);
     for (const rocket of dangers) {
-      const launcher = (MAGAZINE - this.ammunition) % LAUNCHERS.length;
-      const from = launchPoint(battery, launcher);
+      if (rocket.target) continue;
       const duration = this.timeToMeet(rocket, from, time);
       if (duration === null) continue;
       const interceptor: Interceptor = {
@@ -359,10 +357,11 @@ export class Defense {
       };
       this.interceptors.push(interceptor);
       rocket.target = interceptor;
-      this.ammunition--;
-      this.attack!.fired++;
+      battery.ammunition--;
       battery.fired++;
-      this.nextShot = time + FIRE_INTERVAL;
+      battery.nextShot = time + FIRE_INTERVAL;
+      this.attack!.fired++;
+      this.fought.add(battery);
       return;
     }
   }
@@ -394,6 +393,8 @@ export class Defense {
     rocket.ended = time;
     this.attack!.intercepted++;
     interceptor.battery.stopped++;
+    this.attack!.earned += REWARD;
+    this.budget.earn(REWARD);
   }
 }
 
