@@ -27,8 +27,10 @@ export interface Unit {
 
 const ROCKET_FLIGHT = 60;
 const ROCKET_RANGE = 33_000;
-/** Seconds between spotting a rocket and knowing where it will fall. */
+/** Seconds that the radar must follow a rocket to know where it will fall. */
 const TRACKING_TIME = 2.5;
+/** Rockets that a radar can follow at the same time. */
+export const TRACKING_LIMIT = 8;
 /** A rocket is a danger if it falls this close to a building. */
 const DANGER_RADIUS = 35;
 
@@ -52,6 +54,8 @@ export interface Rocket {
   previous: Point;
   state: 'flying' | 'intercepted' | 'landed';
   detected: number | null;
+  /** The radar follows it, or did until some moment. It can only follow a few rockets at a time. */
+  tracking: { radar: Unit; since: number; until: number | null } | null;
   /** Known once the radar has followed it for a moment: will it hit something? */
   danger: boolean | null;
   target: Interceptor | null;
@@ -235,6 +239,7 @@ export class Defense {
         previous: rocketAt(path, time),
         state: 'flying',
         detected: null,
+        tracking: null,
         danger: null,
         target: null,
         ended: 0,
@@ -246,9 +251,9 @@ export class Defense {
       if (rocket.state !== 'flying') continue;
       rocket.previous = rocket.position;
       rocket.position = rocketAt(rocket.path, time);
-      this.watch(rocket, radar, time);
       this.checkImpact(rocket, time);
     }
+    if (radar) this.watch(radar, time);
     this.fire(time);
     for (const interceptor of this.interceptors) {
       if (interceptor.state === 'flying' && time >= interceptor.path.start + interceptor.path.duration) this.meet(interceptor, time);
@@ -268,18 +273,32 @@ export class Defense {
     }
   }
 
-  private watch(rocket: Rocket, radar: Unit | undefined, time: number): void {
-    if (!radar) return;
+  /** The radar finds every rocket within its range, but can only follow some of them. */
+  private watch(radar: Unit, time: number): void {
     const { x, y, z } = radar.spot;
-    const [rx, ry, rz] = rocket.position;
-    if (rocket.detected === null && Math.hypot(rx - x, ry - y, rz - z) < UNITS.radar.range) {
-      rocket.detected = time;
-      radar.detected++;
+    const distanceTo = ({ position: [rx, ry, rz] }: Rocket) => Math.hypot(rx - x, ry - y, rz - z);
+    const waiting: Rocket[] = [];
+    let followed = 0;
+    for (const rocket of this.rockets) {
+      const { tracking } = rocket;
+      const isVisible = rocket.state === 'flying' && distanceTo(rocket) < UNITS.radar.range;
+      if (isVisible && rocket.detected === null) {
+        rocket.detected = time;
+        radar.detected++;
+      }
+      if (tracking && tracking.until === null) {
+        if (rocket.danger === null && time > tracking.since + TRACKING_TIME) {
+          const [tx, , tz] = rocket.path.to;
+          rocket.danger = this.city.near(tx, tz, DANGER_RADIUS).length > 0;
+        }
+        // Harmless rockets need no more attention.
+        if (!isVisible || rocket.danger === false) tracking.until = time;
+        else followed++;
+      } else if (isVisible && rocket.danger !== false) waiting.push(rocket);
     }
-    if (rocket.danger === null && rocket.detected !== null && time > rocket.detected + TRACKING_TIME) {
-      const [tx, , tz] = rocket.path.to;
-      rocket.danger = this.city.near(tx, tz, DANGER_RADIUS).length > 0;
-    }
+    if (waiting.length === 0 || followed >= TRACKING_LIMIT) return;
+    waiting.sort((a, b) => distanceTo(a) - distanceTo(b));
+    for (const rocket of waiting.slice(0, TRACKING_LIMIT - followed)) rocket.tracking = { radar, since: time, until: null };
   }
 
   private checkImpact(rocket: Rocket, time: number): void {
@@ -322,7 +341,7 @@ export class Defense {
     const battery = this.unit('battery');
     if (!battery || this.ammunition === 0 || time < this.nextShot) return;
     const dangers = this.rockets
-      .filter((r) => r.state === 'flying' && r.danger && !r.target)
+      .filter((r) => isFollowed(r) && r.danger && !r.target)
       .sort((a, b) => a.path.start + a.path.duration - b.path.start - b.path.duration);
     for (const rocket of dangers) {
       const launcher = (MAGAZINE - this.ammunition) % LAUNCHERS.length;
@@ -377,6 +396,9 @@ export class Defense {
     interceptor.battery.stopped++;
   }
 }
+
+/** Whether a radar is following a rocket right now. */
+export const isFollowed = ({ state, tracking }: Rocket) => state === 'flying' && tracking !== null && tracking.until === null;
 
 /** Where interceptors leave a battery. */
 export function launchPoint({ spot }: Unit, launcher: number): Point {

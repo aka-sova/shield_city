@@ -18,7 +18,7 @@ Then open http://localhost:5173.
 | Control | Action |
 |---|---|
 | Click | Show information about a unit; or place one, after choosing Place or Move |
-| Hover | Show the state and stock of a unit |
+| Hover | Show the state, stock and range of a unit |
 | Click or drag on the minimap | Look at another place, or select a unit |
 | Esc | Stop placing, or close the information |
 | Drag, WASD or arrows | Move |
@@ -47,7 +47,9 @@ Time of day and weather belong to the simulation, because they will affect the d
 
 Place a radar and a battery, then start an attack. Rockets come from the south, most of them towards
 one part of the city that is not known in advance. The radar has to follow a rocket for a moment
-before it is clear where it will fall. The battery then fires by itself at rockets that would hit
+before it is clear where it will fall. It can follow 8 rockets at a time, each shown by a green beam;
+it drops the harmless ones, and the others wait their turn as small dots. The battery can only fire
+at rockets that the radar follows. The range of a unit is a half sphere, not just a circle. The battery then fires by itself at rockets that would hit
 something (red markers) and ignores those that fall on empty ground (grey markers).
 
 Units stand on a grid of 20 m squares that follows the streets. The radar needs one free square, the
@@ -57,7 +59,7 @@ is only visible around the mouse while placing.
 - `src/sim/grid.ts` knows which squares are free, `defense.ts` runs the attack and the units,
   `flight.ts` computes the paths and `damage.ts` keeps the state of the buildings.
 - `src/render/battle.ts` draws it all, with smoke and fire from `particles.ts`, models from
-  `units.ts` and the grid from `planning.ts`. Smoke depends only on the time since something
+  `units.ts`, the grid from `planning.ts`, and radar beams and range domes from `coverage.ts`. Smoke depends only on the time since something
   happened, so it needs no state of its own.
 - `src/ui/command.ts` takes the player's orders. `inspector.ts` finds the unit under the mouse and
   shows it in the tooltip and the panel; `minimap.ts` draws the map.

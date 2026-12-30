@@ -1,6 +1,6 @@
 import type { CameraRig } from '../render/cameraRig';
 import type { Settings } from '../settings';
-import { UNITS, type Unit } from '../sim/defense';
+import { isFollowed, UNITS, type Unit } from '../sim/defense';
 import type { Simulation } from '../sim/simulation';
 import { coastX, RIVER_END_X, RIVER_MOUTH_X, riverZ } from '../sim/terrain';
 import { SETTLEMENTS } from '../sim/world';
@@ -194,12 +194,14 @@ export class Minimap {
       const [x, y] = toMap(path.from[0] + (path.to[0] - path.from[0]) * share, path.from[2] + (path.to[2] - path.from[2]) * share);
       context.fillRect(x - 1, y - 1, 2, 2);
     }
-    for (const { position, danger } of [...tracked.filter((r) => !r.danger), ...dangers]) {
+    for (const rocket of [...tracked.filter((r) => !r.danger), ...dangers]) {
+      const { position, danger } = rocket;
       const [mx, my] = toMap(position[0], position[2]);
       // Those that are still outside the map wait at its edge.
       const x = Math.min(Math.max(mx, 4), WIDTH - 4);
       const y = Math.min(Math.max(my, 4), HEIGHT - 4);
-      const r = danger === false ? 2.5 : 4;
+      // Small while harmless, or while the radar has no time for it.
+      const r = danger === false || !isFollowed(rocket) ? 2.5 : 4;
       context.beginPath();
       context.moveTo(x, y - r);
       context.lineTo(x + r, y);

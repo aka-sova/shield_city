@@ -109,7 +109,7 @@ h1 {
 #info h2 { font-size: 16px; font-weight: 600; color: var(--accent); }
 #info dl { margin-top: 8px; }
 #info .actions { display: flex; gap: 8px; margin-top: 12px; }
-#info .actions button { flex: 1; }
+#info .actions button { flex: 1 0 auto; min-width: 0; }
 #side #info-close { position: absolute; right: 8px; top: 8px; width: 26px; min-width: 0; height: 26px; padding: 0; font-size: 18px; line-height: 1; background: none; }
 .dim { color: var(--dim); font-size: 13px; }
 .warning { color: #ff9b7d; }

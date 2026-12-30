@@ -41,6 +41,7 @@ const OPTIONS: { name: SettingName; label: string; note: string }[] = [
   { name: 'sharp', label: 'Full sharpness', note: 'Off draws fewer pixels' },
   { name: 'shadows', label: 'Shadows', note: '' },
   { name: 'effects', label: 'Full smoke and fire', note: 'Off draws less of it' },
+  { name: 'coverage', label: 'Radar beams and range domes', note: 'Off shows only circles on the ground' },
   { name: 'trees', label: 'Trees', note: '' },
   { name: 'buildingDetails', label: 'Building details', note: 'Balconies, shops, solar heaters' },
   { name: 'streetLife', label: 'Street life', note: 'People, parked cars, the beach' },

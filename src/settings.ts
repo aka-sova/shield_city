@@ -2,6 +2,7 @@
 export interface GraphicsSettings {
   shadows: boolean;
   effects: boolean;
+  coverage: boolean;
   glow: boolean;
   buildingDetails: boolean;
   streetLife: boolean;
@@ -20,6 +21,7 @@ const KEY = 'shield-city-graphics';
 export const FULL_GRAPHICS: Readonly<GraphicsSettings> = {
   shadows: true,
   effects: true,
+  coverage: true,
   glow: true,
   buildingDetails: true,
   streetLife: true,
@@ -34,6 +36,7 @@ export const FULL_GRAPHICS: Readonly<GraphicsSettings> = {
 export const LIGHT_GRAPHICS: Readonly<GraphicsSettings> = {
   shadows: false,
   effects: false,
+  coverage: false,
   glow: false,
   buildingDetails: false,
   streetLife: false,

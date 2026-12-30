@@ -74,9 +74,10 @@ export class Command {
     this.planKey = '';
     this.canvas.classList.add('placing');
     // From space or from between the houses there is no overview of the free ground.
-    if (this.rig.distance > 6000 || this.rig.distance < 200) {
+    const { distance } = this.rig;
+    if (distance > 6500 || distance < 200) {
       const { x, z } = this.sim.defense.unit(kind)?.spot ?? this.rig;
-      this.rig.flyTo({ x, z, distance: 1400 }, 1.6);
+      this.rig.flyTo({ x, z, distance: distance < 200 ? 1400 : 3900 }, 1.6);
     }
   }
 
@@ -152,7 +153,7 @@ export class Command {
     if (key === this.planKey) return;
     this.planKey = key;
     // The farther away the camera, the harder it is to point at a single square.
-    const reach = Math.min(Math.max(distance * 0.045, 25), 200);
+    const reach = Math.min(Math.max(distance * 0.06, 25), 300);
     this.plan = { kind: this.placing, ...this.sim.defense.findSpot(this.placing, ground.x, ground.y, reach) };
   }
 

@@ -1,12 +1,14 @@
-import { MAGAZINE, UNITS, type Unit, type UnitKind } from '../sim/defense';
+import { isFollowed, MAGAZINE, TRACKING_LIMIT, UNITS, type Unit, type UnitKind } from '../sim/defense';
 import type { Simulation } from '../sim/simulation';
 import { SETTLEMENTS } from '../sim/world';
 
-/** Something that runs out: interceptors now; fuel or the unit's own health later. */
+/** Something limited: interceptors now; fuel or the unit's own health later. */
 export interface Meter {
   name: string;
   value: number;
   max: number;
+  /** It is bad if this is full rather than empty. */
+  isLoad?: boolean;
 }
 
 /** What the player can learn about a unit. */
@@ -24,7 +26,7 @@ export interface UnitInfo {
 }
 
 const ABOUT: Record<UnitKind, string> = {
-  radar: 'Finds rockets and works out where they will fall. The battery cannot fire without it.',
+  radar: `Follows up to ${TRACKING_LIMIT} rockets at a time to work out where they will fall. The battery can only fire at those.`,
   battery: 'Fires by itself at rockets that would hit something. Refilled before each attack.',
 };
 
@@ -47,17 +49,25 @@ export function describeUnit(unit: Unit, { defense }: Pick<Simulation, 'defense'
   const info = { name: UNITS[kind].name, range: rangeText(kind), about: ABOUT[kind], alert: false };
   const location: [string, string] = ['Location', areaOf(spot.x, spot.z)];
   if (kind === 'radar') {
-    const tracked = defense.rockets.filter((r) => r.state === 'flying' && r.detected !== null);
+    const seen = defense.rockets.filter((r) => r.state === 'flying' && r.detected !== null);
+    const followed = seen.filter(isFollowed).length;
+    const waiting = seen.filter((r) => r.danger === null && !isFollowed(r)).length;
     const facts: [string, string][] = [location];
     if (defense.isUnderAttack) {
       facts.push(
-        ['Dangerous', String(tracked.filter((r) => r.danger).length)],
-        ['Harmless', String(tracked.filter((r) => r.danger === false).length)],
-        ['Not clear yet', String(tracked.filter((r) => r.danger === null).length)],
+        ['Dangerous', String(seen.filter((r) => r.danger).length)],
+        ['Harmless', String(seen.filter((r) => r.danger === false).length)],
+        ['Not clear yet', String(seen.filter((r) => r.danger === null).length)],
       );
     }
     facts.push(['Rockets found', String(unit.detected)]);
-    return { ...info, status: tracked.length ? `Following ${count(tracked.length, 'rocket')}` : 'Watching the sky', meters: [], facts };
+    return {
+      ...info,
+      status: waiting ? `Busy: ${count(waiting, 'rocket')} waiting` : followed ? `Following ${count(followed, 'rocket')}` : 'Watching the sky',
+      alert: waiting > 0,
+      meters: [{ name: 'Rockets followed', value: followed, max: TRACKING_LIMIT, isLoad: true }],
+      facts,
+    };
   }
   const inFlight = defense.interceptors.filter((i) => i.battery === unit && i.state === 'flying').length;
   const decided = unit.fired - inFlight;

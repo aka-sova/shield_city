@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { City } from '../src/sim/city';
 import { Damage } from '../src/sim/damage';
-import { Defense, MAGAZINE, UNITS } from '../src/sim/defense';
+import { Defense, isFollowed, MAGAZINE, TRACKING_LIMIT, UNITS } from '../src/sim/defense';
 import { rocketAt } from '../src/sim/flight';
 import { CELL, isOnSpot, PlacementGrid } from '../src/sim/grid';
 import { buildRoads } from '../src/sim/roads';
@@ -144,6 +144,35 @@ describe('attack', () => {
       }
     }
     expect(seen).toBeGreaterThan(0);
+  });
+
+  it('is followed by the radar a few rockets at a time, until they are harmless or gone', () => {
+    placeBoth(w);
+    let time = 0;
+    let most = 0;
+    let waited = 0;
+    for (let n = 0; n < 3; n++) {
+      w.defense.startAttack(time);
+      while (w.defense.isUnderAttack) {
+        time += 0.05;
+        w.defense.step(time);
+        const { rockets, interceptors } = w.defense;
+        const followed = rockets.filter(isFollowed);
+        most = Math.max(most, followed.length);
+        const waiting = rockets.filter((r) => r.state === 'flying' && r.detected !== null && !r.tracking);
+        waited = Math.max(waited, waiting.length);
+        // Nobody waits while the radar has room, except when that has only just become free.
+        const justStopped = rockets.filter((r) => r.tracking && r.state !== 'flying' && r.ended === time);
+        if (waiting.length > 0) expect(followed.length + justStopped.length).toBeGreaterThanOrEqual(TRACKING_LIMIT);
+        // What it does not follow stays unknown.
+        for (const r of waiting) expect(r.danger).toBeNull();
+        for (const r of followed) expect(r.danger).not.toBe(false);
+        for (const i of interceptors) if (i.path.start === time) expect(isFollowed(i.rocket)).toBe(true);
+      }
+    }
+    expect(most).toBe(TRACKING_LIMIT);
+    expect(waited).toBeGreaterThan(0);
+    expect(w.defense.rockets.some(isFollowed)).toBe(false);
   });
 
   it('gives the same result for the same orders', () => {

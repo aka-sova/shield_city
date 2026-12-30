@@ -39,6 +39,18 @@ export class Inspector {
     byId('info-show').onclick = () => {
       if (this.selected) this.rig.flyTo({ ...this.placeOf(this.selected), distance: 260 }, 1.8);
     };
+    // Far enough away to see the whole dome.
+    byId('info-range').onclick = () => {
+      if (this.selected) this.rig.flyTo({ ...this.placeOf(this.selected), distance: UNITS[this.selected.kind].range * 3.2 }, 1.8);
+    };
+  }
+
+  /** The units whose range is shown in the world, and how strongly: a selected one stays in the background. */
+  get focus(): Map<Unit, number> {
+    const focus = new Map<Unit, number>();
+    if (this.selected) focus.set(this.selected, 0.55);
+    if (this.pointed) focus.set(this.pointed, 1);
+    return focus;
   }
 
   select(unit: Unit | null): void {
@@ -134,12 +146,24 @@ export class Inspector {
     tooltip.hidden = this.pointed === null;
     if (!this.pointed) return;
     const info = describeUnit(this.pointed, this.sim);
+    if (!this.isEdgeInView(this.pointed)) info.range += ', beyond this view';
     fill(tooltip, info, () => [create('b', info.name), ...summary(info), create('p', info.range, 'dim')]);
     const { offsetWidth: width, offsetHeight: height } = tooltip;
     const { x, y } = this.mouse;
     const left = x + 16 + width > window.innerWidth - 8 ? x - 16 - width : x + 16;
     const top = Math.max(8, Math.min(y + 16, window.innerHeight - height - 8));
     tooltip.style.transform = `translate(${Math.round(Math.max(8, left))}px, ${Math.round(top)}px)`;
+  }
+
+  /** Whether any of the outline of a unit's range is on screen. */
+  private isEdgeInView({ kind, spot }: Unit): boolean {
+    const { range } = UNITS[kind];
+    for (let i = 0; i < 48; i++) {
+      const angle = (i / 48) * 2 * Math.PI;
+      const p = this.rig.toScreen({ x: spot.x + Math.cos(angle) * range, y: spot.y, z: spot.z + Math.sin(angle) * range }, this.point);
+      if (p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1) return true;
+    }
+    return false;
   }
 
   private updatePanel(): void {
@@ -170,11 +194,11 @@ function fill(element: HTMLElement, info: UnitInfo, content: () => HTMLElement[]
 function summary({ status, alert, meters }: UnitInfo): HTMLElement[] {
   return [
     create('p', status, alert ? 'warning' : ''),
-    ...meters.map(({ name, value, max }) => {
+    ...meters.map(({ name, value, max, isLoad }) => {
       const row = create('div', '', 'meter');
       const bar = create('i', '');
       bar.style.setProperty('--share', String(value / max));
-      bar.classList.toggle('low', value <= max * 0.25);
+      bar.classList.toggle('low', isLoad ? value >= max : value <= max * 0.25);
       row.append(create('span', name), create('span', `${value} of ${max}`), bar);
       return row;
     }),

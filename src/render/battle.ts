@@ -19,7 +19,7 @@ import {
   type Texture,
 } from 'three';
 import type { GraphicsSettings } from '../settings';
-import { UNITS, type Blast, type Unit } from '../sim/defense';
+import { isFollowed, UNITS, type Blast, type Rocket, type Unit } from '../sim/defense';
 import type { Fire } from '../sim/damage';
 import { interceptorAt, rocketAt, type Point } from '../sim/flight';
 import { hash2, smoothstep } from '../sim/noise';
@@ -27,6 +27,7 @@ import { Random } from '../sim/random';
 import type { Simulation } from '../sim/simulation';
 import { world, worldMaterial } from './atmosphere';
 import { shadedShape, type CityView } from './buildings';
+import { Beams, RangeDome } from './coverage';
 import { Particles, Trails } from './particles';
 import { PlanningView, RangeRing, type Plan } from './planning';
 import { createUnitModel, type UnitModel } from './units';
@@ -99,11 +100,11 @@ class Markers {
         fragmentShader: /* glsl */ `
           varying float vDanger;
           void main() {
-            // 0: not yet known, 1: will hit something, 2: harmless.
+            // 0: not yet known, 1: will hit something, 2: harmless, 3: seen, but the radar is busy with others.
             vec2 p = abs(gl_PointCoord - 0.5) * 2.0;
             float d = p.x + p.y;
-            float alpha = smoothstep(0.96, 0.86, d) * smoothstep(0.62, 0.72, d);
-            vec3 color = vDanger > 1.5 ? vec3(0.62, 0.7, 0.76) : vDanger > 0.5 ? vec3(1.0, 0.16, 0.08) : vec3(1.0, 0.7, 0.2);
+            float alpha = vDanger > 2.5 ? smoothstep(0.4, 0.3, length(p)) : smoothstep(0.96, 0.86, d) * smoothstep(0.62, 0.72, d);
+            vec3 color = vDanger > 2.5 ? vec3(1.0, 0.7, 0.2) : vDanger > 1.5 ? vec3(0.62, 0.7, 0.76) : vDanger > 0.5 ? vec3(1.0, 0.16, 0.08) : vec3(1.0, 0.7, 0.2);
             gl_FragColor = vec4(color, alpha * (vDanger > 1.5 ? 0.55 : 1.0));
             #include <colorspace_fragment>
           }`,
@@ -117,10 +118,11 @@ class Markers {
     this.count = 0;
   }
 
-  add([x, y, z]: Point, danger: boolean | null): void {
+  add([x, y, z]: Point, rocket: Rocket): void {
     if (this.count === MISSILES) return;
     this.position.setXYZ(this.count, x, y, z);
-    this.look.setX(this.count++, danger === null ? 0 : danger ? 1 : 2);
+    const { danger } = rocket;
+    this.look.setX(this.count++, danger === null ? (isFollowed(rocket) ? 0 : 3) : danger ? 1 : 2);
   }
 
   finish(pixelRatio: number): void {
@@ -146,6 +148,8 @@ export class BattleView {
   private readonly targets: InstancedMesh;
   private readonly planning: PlanningView;
   private readonly rings: RangeRing[];
+  private readonly domes = [new RangeDome(), new RangeDome()];
+  private readonly beams = new Beams();
   private readonly models = new Map<Unit, { model: UnitModel; key: string }>();
   private seenEvents = 0;
   private seenTrees = 0;
@@ -236,13 +240,15 @@ export class BattleView {
       this.fire.points,
       this.markers.points,
       this.planning.group,
+      this.beams.mesh,
       ...this.rings.map((r) => r.mesh),
+      ...this.domes.map((d) => d.mesh),
     );
   }
 
   update(
     plan: Plan | null,
-    selected: Unit | null,
+    focus: ReadonlyMap<Unit, number>,
     camera: Camera,
     distance: number,
     time: number,
@@ -251,8 +257,8 @@ export class BattleView {
   ): void {
     this.hasChanged = false;
     const { defense, damage } = this.sim;
-    this.updateUnits(plan, selected, distance, time);
-    this.planning.update(plan, camera, time);
+    this.updateUnits(plan, focus, distance, time, graphics.coverage);
+    this.planning.update(plan, camera, time, graphics.coverage);
     this.updateBuildings(time);
 
     // Fewer particles when effects are off, but everything stays visible.
@@ -262,6 +268,7 @@ export class BattleView {
     this.trails.clear();
     this.markers.clear();
     this.drawMissiles(camera, time);
+    this.drawBeams(time, graphics.coverage);
     for (const blast of defense.blasts) this.drawBlast(blast, time - blast.time, quality, camera);
     const away = (f: Fire) => (f.x - camera.position.x) ** 2 + (f.z - camera.position.z) ** 2;
     [...damage.fires]
@@ -275,9 +282,9 @@ export class BattleView {
     this.updateFlash(time);
   }
 
-  private updateUnits(plan: Plan | null, selected: Unit | null, distance: number, time: number): void {
+  private updateUnits(plan: Plan | null, focus: ReadonlyMap<Unit, number>, distance: number, time: number, withDomes: boolean): void {
     const { defense, city } = this.sim;
-    for (const ring of this.rings) ring.hide();
+    for (const shape of [...this.rings, ...this.domes]) shape.hide();
     defense.units.forEach((unit, i) => {
       const { spot } = unit;
       const key = `${spot.i},${spot.j}`;
@@ -298,8 +305,10 @@ export class BattleView {
       // Hidden while the player looks for a new place for it.
       entry.model.group.visible = plan?.kind !== unit.kind;
       entry.model.update(time);
-      if (plan?.kind !== unit.kind && (plan || unit === selected)) {
-        this.rings[i].show(spot.x, spot.z, UNITS[unit.kind].range, UNIT_RING, plan ? 0.5 : 0.8, distance);
+      const { range } = UNITS[unit.kind];
+      if (plan?.kind !== unit.kind && (plan || focus.has(unit))) {
+        this.rings[i].show(spot.x, spot.z, range, UNIT_RING, plan ? 0.5 : 0.8, distance);
+        if (withDomes && !plan) this.domes[i].show(spot, range, UNIT_RING, focus.get(unit));
       }
     });
     for (; this.seenTrees < defense.clearedTrees.length; this.seenTrees++) {
@@ -340,6 +349,17 @@ export class BattleView {
     this.collapsing = this.collapsing.filter((c) => time < c.start + COLLAPSE_TIME);
   }
 
+  private drawBeams(time: number, isOn: boolean): void {
+    this.beams.clear();
+    for (const { path, state, ended, tracking } of isOn ? this.sim.defense.rockets : []) {
+      if (!tracking) continue;
+      const { x, y, z } = tracking.radar.spot;
+      const target = rocketAt(path, state === 'flying' ? time : ended);
+      this.beams.add([x, y + 6, z], target, time - tracking.since, tracking.until === null ? 0 : time - tracking.until);
+    }
+    this.beams.finish();
+  }
+
   private drawMissiles(camera: Camera, time: number): void {
     const { rockets, interceptors } = this.sim.defense;
     let count = 0;
@@ -374,7 +394,7 @@ export class BattleView {
       if (burning) this.fire.add(...here, glow, 5, 2.6, 0.9, 1);
       else this.fire.add(...here, glow, 1.7, 0.5, 0.22, 0.8);
       if (rocket.detected === null) continue;
-      this.markers.add(here, rocket.danger);
+      this.markers.add(here, rocket);
       if (rocket.danger && targets < MISSILES) {
         const [x, y, z] = rocket.path.to;
         const radius = Math.max(38, distanceTo(rocket.path.to) * 0.011);

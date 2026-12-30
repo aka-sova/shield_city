@@ -53,7 +53,7 @@ function start(): void {
     const blend = sim.advance(dt);
     command.update();
     inspector.update(command.isPlacing);
-    view.render(blend, dt, command.plan, inspector.selected);
+    view.render(blend, dt, command.plan, inspector.focus);
     hud.update();
     minimap.update(now);
     frames++;

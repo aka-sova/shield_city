@@ -12,6 +12,7 @@ import { UNITS, type UnitKind } from '../sim/defense';
 import type { Obstacle, PlacementGrid, Spot } from '../sim/grid';
 import type { Terrain } from '../sim/terrain';
 import { world, worldMaterial } from './atmosphere';
+import { RangeDome } from './coverage';
 import { createUnitModel, type UnitModel } from './units';
 
 /** A unit that the player is about to place. */
@@ -25,7 +26,7 @@ export interface Plan {
 const FREE = new Color(0.16, 0.85, 0.42);
 const BLOCKED = new Color(1, 0.16, 0.1);
 /** Squares shown to each side of the cursor. */
-const REACH = 22;
+const REACH = 26;
 
 const flatMaterial = (parts: { vertexHead?: string; vertexMain?: string; fragment: string; head?: string }, onTop: boolean) =>
   new ShaderMaterial({
@@ -118,6 +119,7 @@ export class PlanningView {
   private readonly squares: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly footprint: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly ring: RangeRing;
+  private readonly dome = new RangeDome();
   private readonly tint = { value: new Color() };
   private readonly models: Record<UnitKind, UnitModel>;
   private key = '';
@@ -164,10 +166,10 @@ export class PlanningView {
       group.traverse((o) => (o.renderOrder = 12));
       this.group.add(group);
     }
-    this.group.add(this.squares, this.footprint, this.ring.mesh);
+    this.group.add(this.squares, this.footprint, this.ring.mesh, this.dome.mesh);
   }
 
-  update(plan: Plan | null, camera: Camera, time: number): void {
+  update(plan: Plan | null, camera: Camera, time: number, withDome: boolean): void {
     this.group.visible = plan !== null;
     if (!plan) {
       // The squares may change before the next time.
@@ -185,6 +187,8 @@ export class PlanningView {
     }
     const away = Math.hypot(camera.position.x - spot.x, camera.position.y, camera.position.z - spot.z);
     this.ring.show(spot.x, spot.z, UNITS[kind].range, color, 0.85, away);
+    if (withDome) this.dome.show(spot, UNITS[kind].range, color, 0.8);
+    else this.dome.hide();
     const key = `${kind},${spot.i},${spot.j}`;
     if (key === this.key) return;
     this.key = key;
