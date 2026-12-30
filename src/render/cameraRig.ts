@@ -32,10 +32,12 @@ export interface View {
   z: number;
   distance: number;
   yaw?: number;
+  /** Change to the default viewing angle, in degrees; as low as possible at most. */
+  tilt?: number;
 }
 
 interface Flight {
-  from: Required<View> & { tilt: number };
+  from: Required<View>;
   to: Required<View>;
   elapsed: number;
   duration: number;
@@ -54,6 +56,8 @@ export class CameraRig {
   yaw = 0;
   /** The player's adjustment to the default viewing angle, in degrees. */
   tilt = 0;
+  /** Counts how often the player took over the camera. */
+  touched = 0;
   private targetDistance = MAX_DISTANCE;
   private zoomAnchor: { ground: Vector2; cursor: Vector2 } | null = null;
   private dragAnchor: Vector2 | null = null;
@@ -79,8 +83,8 @@ export class CameraRig {
     this.x = view.x;
     this.z = view.z;
     this.yaw = view.yaw ?? this.yaw;
-    this.tilt = 0;
     this.distance = this.targetDistance = view.distance;
+    this.tilt = this.allowedTilt(view);
     this.groundY = this.groundAt(view.x, view.z);
     this.lift = this.liftNeeded();
     this.place();
@@ -93,7 +97,7 @@ export class CameraRig {
     const turn = view.yaw === undefined ? 0 : MathUtils.euclideanModulo(view.yaw - yaw + Math.PI, 2 * Math.PI) - Math.PI;
     this.flight = {
       from: { x, z, distance, yaw, tilt },
-      to: { x: view.x, z: view.z, distance: view.distance, yaw: yaw + turn },
+      to: { x: view.x, z: view.z, distance: view.distance, yaw: yaw + turn, tilt: this.allowedTilt(view) },
       elapsed: 0,
       duration,
     };
@@ -139,7 +143,7 @@ export class CameraRig {
     this.zoomAnchor = null;
     this.yaw += yaw;
     const base = defaultPitch(this.distance);
-    this.tilt = clamp(this.tilt + tiltDegrees, this.lowestPitch() - base, 88 - base);
+    this.tilt = clamp(this.tilt + tiltDegrees, this.lowestPitch() - this.lookUp() - base, 88 - base);
   }
 
   update(dt: number): void {
@@ -156,7 +160,7 @@ export class CameraRig {
       this.x = lerp(f.from.x, f.to.x, s);
       this.z = lerp(f.from.z, f.to.z, s);
       this.yaw = lerp(f.from.yaw, f.to.yaw, t);
-      this.tilt = lerp(f.from.tilt, 0, t);
+      this.tilt = lerp(f.from.tilt, f.to.tilt, t);
       this.targetDistance = this.distance;
       if (f.elapsed >= f.duration) this.flight = null;
     } else if (this.distance !== this.targetDistance) {
@@ -197,12 +201,22 @@ export class CameraRig {
     this.place();
   }
 
+  private allowedTilt({ tilt = 0, distance }: View): number {
+    return Math.max(tilt, this.lowestPitch(distance) - this.lookUp(distance) - defaultPitch(distance));
+  }
+
   private takeControl(): void {
+    this.touched++;
     this.flight = null;
   }
 
-  private lowestPitch(): number {
-    return lerp(5, 24, smoothstep(Math.log(1500), Math.log(60_000), Math.log(this.distance)));
+  private lowestPitch(distance = this.distance): number {
+    return lerp(5, 24, smoothstep(Math.log(1500), Math.log(60_000), Math.log(distance)));
+  }
+
+  /** How far the view can turn up into the sky once the camera is as low as it gets, in degrees. */
+  private lookUp(distance = this.distance): number {
+    return lerp(32, 0, smoothstep(Math.log(9000), Math.log(30_000), Math.log(distance)));
   }
 
   private keepInBounds(): void {
@@ -245,6 +259,8 @@ export class CameraRig {
     camera.position.set(this.x + offset.x, this.groundY + offset.y + this.lift, this.z + offset.z);
     const away = Math.hypot(offset.x, offset.z);
     camera.lookAt(this.x, this.groundY - curvatureDrop(away), this.z);
+    const up = this.lowestPitch() - defaultPitch(this.distance) - this.tilt;
+    if (up > 0) camera.rotateX(MathUtils.degToRad(Math.min(up, this.lookUp())));
     // A 24-bit depth buffer cannot span 1 m to 500 km. As nothing is close to the
     // camera once it is above the rooftops, the near plane moves away with altitude.
     const height = camera.position.y;

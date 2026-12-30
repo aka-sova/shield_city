@@ -1,8 +1,8 @@
 # Shield City
 
 A 3D browser game about defending a city from waves of aerial threats. The city resembles Tel Aviv
-and its neighbours. It is developed in phases; **phase 1** is done: the world, the camera, and
-the look of the city by day and night.
+and its neighbours. It is developed in phases; **phases 1 and 2** are done: the world, the
+camera, and a first defense against rockets.
 
 ## Run it
 
@@ -17,9 +17,11 @@ Then open http://localhost:5173.
 
 | Control | Action |
 |---|---|
+| Click | Place a radar or battery, after choosing Place or Move |
+| Esc | Stop placing |
 | Drag, WASD or arrows | Move |
 | Scroll, + and - | Zoom, from a street corner to space |
-| Right-drag, Q/E and R/F | Turn and tilt |
+| Right-drag, Q/E and R/F | Turn and tilt, up into the sky when low |
 | 1, 2, 3, 4 | Fly to street, city, region, space |
 | Space | Pause |
 | T | Next time of day |
@@ -38,6 +40,24 @@ generated, so the map is recognizable but not an exact copy. `src/sim/world.ts` 
 
 Time of day and weather belong to the simulation, because they will affect the defenses later.
 
+## The defense
+
+Place a radar and a battery, then start an attack. Rockets come from the south, most of them towards
+one part of the city that is not known in advance. The radar has to follow a rocket for a moment
+before it is clear where it will fall. The battery then fires by itself at rockets that would hit
+something (red markers) and ignores those that fall on empty ground (grey markers).
+
+Units stand on a grid of 20 m squares that follows the streets. The radar needs one free square, the
+battery 2 x 2. Roads, buildings, water, slopes, landmarks and other units block a square. The grid
+is only visible around the mouse while placing.
+
+- `src/sim/grid.ts` knows which squares are free, `defense.ts` runs the attack and the units,
+  `flight.ts` computes the paths and `damage.ts` keeps the state of the buildings.
+- `src/render/battle.ts` draws it all, with smoke and fire from `particles.ts`, models from
+  `units.ts` and the grid from `planning.ts`. Smoke depends only on the time since something
+  happened, so it needs no state of its own.
+- `src/ui/command.ts` takes the player's orders.
+
 ## Graphics settings
 
 Small things such as people, parked cars and shop signs exist only near the camera. `nearField.ts`
@@ -50,7 +70,8 @@ remembered. When adding a costly effect, add its option to `src/settings.ts` and
 
 ## How it is built
 
-- `src/sim/` is the game world: terrain, roads, buildings, traffic and trains. It knows nothing about
+- `src/sim/` is the game world: terrain, roads, buildings, traffic, trains and the
+  defense. It knows nothing about
   graphics, advances in fixed ticks of 1/20 s and uses only seeded randomness, so the same inputs
   always give the same result.
 - `src/render/` draws the state of the simulation with Three.js and never changes it.
@@ -66,7 +87,7 @@ curve and share the light, haze and night lighting that `environment.ts` control
 1. **World and camera**: terrain, city, traffic, street-to-space zoom
    - 1.5 **Tel Aviv**: real layout, landmarks, day, sunset and night, weather, graphics settings
    - 1.6 **Close up**: street life, shops, richer walls, leafy trees, longer highways
-2. First intercept: one rocket type, one battery, radar, building damage
+2. **First intercept**: one rocket type, one battery, radar, building damage, placement grid
 3. Playable game: waves, money, building, repairs, ammunition, moving batteries
 4. Low and medium layers: drones, cruise missiles, guns, lasers, helicopters, enemy scouts
 5. Air force: airfield, jets, runway damage

@@ -15,6 +15,7 @@ import type { Settings } from '../settings';
 import { TICK, type Simulation } from '../sim/simulation';
 import { smoothstep } from '../sim/noise';
 import { installWorldShaders, world } from './atmosphere';
+import { BattleView } from './battle';
 import { createCityView, type CityView } from './buildings';
 import type { CameraRig } from './cameraRig';
 import { Environment } from './environment';
@@ -24,6 +25,7 @@ import type { Chunks } from './instances';
 import { createLandmarks, type Landmarks } from './landmarks';
 import { createLights, distantLights, lampLights, pointScale, streetLamps } from './lights';
 import { createNoiseTexture } from './noiseTexture';
+import type { Plan } from './planning';
 import { createClouds, createRain, createSky, type Rain } from './sky';
 import { createBlockMesh, createRoadMesh, createStreetFurniture } from './streets';
 import { createBoats, createStreetLife } from './streetLife';
@@ -51,6 +53,7 @@ export class WorldView {
   private readonly furniture: Chunks[];
   private readonly streetLife: ReturnType<typeof createStreetLife>;
   private readonly boats = createBoats();
+  private readonly battle: BattleView;
   private readonly landmarks: Landmarks;
   private readonly clouds: Mesh;
   private readonly rain: Rain;
@@ -95,6 +98,7 @@ export class WorldView {
     this.distant = createLights(distantLights(sim));
     this.furniture = createStreetFurniture(sim.roads, sim.terrain, lamps);
     this.streetLife = createStreetLife(sim, settings.graphics);
+    this.battle = new BattleView(sim, this.city, (x, z) => this.streetLife.refresh(x, z), noise);
     const skyLight = new HemisphereLight();
     this.environment = new Environment(sim, this.sun, skyLight);
     this.scene.fog = new Fog(0);
@@ -119,6 +123,7 @@ export class WorldView {
       this.landmarks.group,
       this.streetLife.group,
       ...this.boats,
+      this.battle.group,
       this.clouds,
       this.rain.mesh,
       skyLight,
@@ -167,7 +172,8 @@ export class WorldView {
     this.updateSizes();
   }
 
-  render(blend: number, dt: number): void {
+  /** `plan` is the unit that the player is placing, if any. */
+  render(blend: number, dt: number, plan: Plan | null = null): void {
     const { camera, distance } = this.rig;
     this.adaptResolution(dt);
     const { graphics } = this.settings;
@@ -185,6 +191,8 @@ export class WorldView {
     this.trafficLights.update(distance, blend, sim.time, graphics.streetLights ? night : 0);
     this.rain.update(camera, graphics.raindrops ? rain : 0);
     this.vehicles.update(camera, distance, blend);
+    this.battle.update(plan, camera, distance, world.uTime.value, graphics, this.pixelRatio);
+    if (this.battle.hasChanged) this.shadowKey = '';
     this.updateShadows(distance);
     this.renderer.toneMappingExposure = exposure;
     if (graphics.glow) this.glow.render(this.scene, camera, glow);

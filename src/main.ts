@@ -2,13 +2,14 @@ import { CameraRig } from './render/cameraRig';
 import { WorldView } from './render/worldView';
 import { Settings } from './settings';
 import { Simulation } from './sim/simulation';
+import { Command } from './ui/command';
 import { attachControls } from './ui/controls';
 import { createLevels, Hud } from './ui/hud';
 
 function start(): void {
   const canvas = document.getElementById('world') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
-  const sim = new Simulation();
+  const sim = new Simulation(undefined, Date.now() % 2 ** 31);
   const settings = new Settings();
   const rig = new CameraRig(sim);
   const levels = createLevels(sim);
@@ -21,7 +22,8 @@ function start(): void {
     return;
   }
   const hud = new Hud(sim, rig, levels, settings);
-  const applyKeys = attachControls(canvas, rig, hud);
+  const command = new Command(sim, rig, hud, canvas);
+  const applyKeys = attachControls(canvas, rig, hud, command);
 
   const resize = () => view.resize(window.innerWidth, window.innerHeight);
   window.addEventListener('resize', resize);
@@ -45,7 +47,8 @@ function start(): void {
     applyKeys(step);
     rig.update(step);
     const blend = sim.advance(dt);
-    view.render(blend, dt);
+    command.update();
+    view.render(blend, dt, command.plan);
     hud.update();
     frames++;
     sinceStats += dt;
@@ -61,7 +64,7 @@ function start(): void {
   };
   requestAnimationFrame(frame);
   requestAnimationFrame(() => loading.classList.add('done'));
-  if (import.meta.env.DEV) Object.assign(window, { game: { sim, rig, view, hud, settings } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { sim, rig, view, hud, command, settings } });
 }
 
 // Let the browser paint the loading message before the heavy work starts.

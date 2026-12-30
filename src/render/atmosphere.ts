@@ -3,6 +3,7 @@ import {
   MeshLambertMaterial,
   ShaderChunk,
   Vector3,
+  Vector4,
   type IUniform,
   type MeshLambertMaterialParameters,
 } from 'three';
@@ -28,6 +29,8 @@ export const world = {
   uTime: { value: 0 },
   /** Position of the camera, also while shadows are drawn. */
   uEye: { value: new Vector3() },
+  /** Position and strength of the brightest explosion at the moment. */
+  uFlash: { value: new Vector4() },
 };
 
 const glsl = (v: number) => v.toExponential(8);
@@ -44,6 +47,7 @@ export const ATMOSPHERE_GLSL = /* glsl */ `
 #define AIR_DENSITY (1.0 / 46000.0)
 #define PLANET_RADIUS ${glsl(PLANET_RADIUS)}
 uniform vec3 uAirHigh, uAirLow, uAirGlow, uSunDirection, uSunLight, uAmbient;
+uniform vec4 uFlash;
 uniform float uHaze, uNight, uLit, uStars, uCloud, uWet, uTime;
 vec3 airColor(float tau, vec3 direction) {
   float toSun = dot(direction, uSunDirection) * 0.5 + 0.5;
@@ -116,6 +120,11 @@ gl_Position = projectionMatrix * mvPosition;
 ${ShaderChunk.tonemapping_fragment}`;
 }
 
+const FLASH_GLSL = /* glsl */ `
+vec3 toFlash = uFlash.xyz - vWorld;
+totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.62, 0.32) * uFlash.w / (1.0 + dot(toFlash, toFlash) / 6400.0);
+`;
+
 export interface ShaderParts {
   uniforms?: Record<string, IUniform>;
   /** Declarations for the vertex shader; `varying`s must be repeated in `fragmentHead`. */
@@ -158,7 +167,7 @@ export function worldMaterial(
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;\n${parts.fragmentHead ?? ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${parts.color ?? ''}`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${parts.emissive ?? ''}`);
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${parts.emissive ?? ''}\n${FLASH_GLSL}`);
   };
   return material;
 }

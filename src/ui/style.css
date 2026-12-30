@@ -82,12 +82,44 @@ h1 {
 #help button { height: 28px; padding: 0 10px; border-radius: 4px; color: var(--ink); background: rgb(255 255 255 / 12%); }
 #help button:hover { background: rgb(255 255 255 / 22%); }
 
-#stats { position: absolute; left: 20px; top: 52px; font: 12px/1.5 Consolas, monospace; background: var(--panel); padding: 6px 10px; border-radius: 4px; }
+#defense {
+  position: absolute; left: 16px; top: 56px; width: 236px; padding: 12px; pointer-events: auto;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 6px;
+}
+#units > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+#units b { font-weight: 600; }
+#units small { display: block; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+#defense button { height: 32px; min-width: 66px; padding: 0 10px; border-radius: 4px; background: rgb(255 255 255 / 12%); }
+#defense button:hover:enabled { background: rgb(255 255 255 / 22%); }
+#defense button:disabled { opacity: 0.45; cursor: default; }
+#defense #attack { width: 100%; }
+#defense #attack:enabled { background: var(--accent); color: #17130a; font-weight: 600; }
+#defense #attack:hover:enabled { background: #ffc566; }
+#report { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--edge); }
+#report h2 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+#report dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; color: var(--dim); }
+#report dd { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+
+#message {
+  position: absolute; left: 50%; bottom: 68px; translate: -50% 0; max-width: calc(100% - 24px);
+  padding: 8px 16px; font-size: 16px; text-align: center; font-variant-numeric: tabular-nums;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 6px;
+}
+#message.alert { background: rgb(150 26 14 / 88%); }
+#message.blocked { background: rgb(92 34 24 / 88%); }
+#world.placing { cursor: crosshair; }
+#world.placing.dragging { cursor: grabbing; }
+
+#stats { position: absolute; left: 268px; top: 56px; font: 12px/1.5 Consolas, monospace; background: var(--panel); padding: 6px 10px; border-radius: 4px; }
 
 .label { position: absolute; left: 0; top: 0; white-space: nowrap; text-shadow: 0 0 5px rgb(0 0 0 / 85%), 0 1px 2px rgb(0 0 0 / 80%); }
 .label span { position: absolute; translate: -50% -150%; font-size: 13px; }
 .label.city span { font-size: 16px; font-weight: 600; }
 .label::before { content: ''; position: absolute; width: 6px; height: 6px; translate: -50% -50%; border-radius: 50%; background: var(--ink); box-shadow: 0 0 4px rgb(0 0 0 / 80%); }
+.label.unit span { color: var(--accent); }
+/* Below its dot, as the radar and the battery often stand side by side. */
+.label.radar span { translate: -50% 45%; }
+.label.unit::before { background: var(--accent); border-radius: 1px; }
 .label.city::before { width: 9px; height: 9px; background: var(--accent); }
 
 #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0b1016; font-size: 17px; color: var(--dim); transition: opacity 0.7s; }
@@ -96,8 +128,10 @@ h1 {
 @media (max-width: 900px) {
   #top { left: 16px; top: 50px; right: 16px; flex-wrap: wrap; }
   #settings { right: 16px; top: 138px; }
+  #defense { top: 140px; }
   #stats { top: 140px; }
   #help { bottom: 66px; }
+  #message { bottom: 116px; }
 }
 @media (max-width: 560px) {
   #help { left: 12px; right: 12px; gap: 10px; font-size: 12px; justify-content: space-between; }

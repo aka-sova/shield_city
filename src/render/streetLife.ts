@@ -327,7 +327,7 @@ export function createStreetLife(sim: Simulation, graphics: GraphicsSettings): N
     random: (n: number) => number,
     add: (layer: LayerName, item: Item) => void,
   ): void {
-    if (b.shape || b.kind === 'house' || b.kind === 'industrial' || b.kind === 'stone') return;
+    if (b.ruined || b.shape || b.kind === 'house' || b.kind === 'industrial' || b.kind === 'stone') return;
     const cos = Math.cos(b.angle);
     const sin = Math.sin(b.angle);
     const along = (px - b.x) * cos - (pz - b.z) * sin;
@@ -367,7 +367,7 @@ export function createStreetLife(sim: Simulation, graphics: GraphicsSettings): N
   }
 
   function fillBuilding(b: Building, n: number, add: (layer: LayerName, item: Item) => void): void {
-    if (b.kind !== 'apartment') return;
+    if (b.kind !== 'apartment' || b.ruined) return;
     const floors = Math.floor(b.height / 3.2);
     const cos = Math.cos(b.angle);
     const sin = Math.sin(b.angle);
@@ -437,7 +437,10 @@ export function createStreetLife(sim: Simulation, graphics: GraphicsSettings): N
     }
   }
 
-  return new NearField(layers, (area, add) => {
+  return new NearField(layers, (area, addAnywhere) => {
+    const add = (layer: LayerName, item: Item) => {
+      if (!sim.defense.unitAt(item.x, item.z, 1)) addAnywhere(layer, item);
+    };
     const key = cell(area.x + 1, area.z + 1, CELL);
     for (const e of edgesIn.get(key) ?? []) fillStreet(area, e, add);
     buildingsIn.get(key)?.forEach((b, n) => fillBuilding(b, n, add));

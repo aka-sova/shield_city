@@ -22,6 +22,8 @@ export interface Building {
   tint: number;
   /** Outline seen from above; a rectangle unless given. */
   shape?: 'round' | 'triangle';
+  /** Destroyed; `height` is then that of the ruin. */
+  ruined?: boolean;
 }
 
 export interface Tree {
@@ -342,6 +344,25 @@ export class City {
         this.addTree(coastX(z) + offset + this.rng.range(-1, 1), z, this.rng.range(8, 11), true);
       }
     }
+  }
+
+  /** Indexes of the buildings within `radius` of a place, and how far their walls are from it. */
+  near(x: number, z: number, radius: number): { index: number; distance: number }[] {
+    const found = new Map<number, number>();
+    for (let cx = Math.floor((x - radius) / 100); cx <= Math.floor((x + radius) / 100); cx++) {
+      for (let cz = Math.floor((z - radius) / 100); cz <= Math.floor((z + radius) / 100); cz++) {
+        for (const i of this.cells.get(cx * 65536 + cz) ?? []) {
+          const b = this.buildings[i];
+          const cos = Math.cos(b.angle);
+          const sin = Math.sin(b.angle);
+          const along = Math.abs((x - b.x) * cos - (z - b.z) * sin) - b.width / 2;
+          const across = Math.abs((x - b.x) * sin + (z - b.z) * cos) - b.depth / 2;
+          const distance = Math.hypot(Math.max(0, along), Math.max(0, across));
+          if (distance < radius) found.set(i, distance);
+        }
+      }
+    }
+    return [...found].map(([index, distance]) => ({ index, distance }));
   }
 
   /** The building covering a ground position, if any. */

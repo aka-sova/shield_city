@@ -22,6 +22,8 @@ export interface Instance {
   depth: number;
   angle: number;
   color: Color;
+  /** Number of the building or tree this belongs to, for changing it later. */
+  owner?: number;
   /** Facade style; see facade.ts. */
   style?: [style: number, seed: number, light: number, base: number];
 }
@@ -43,6 +45,7 @@ export class Chunks {
   readonly group = new Group();
   enabled = true;
   private readonly areas: { mesh: InstancedMesh; sphere: Sphere }[];
+  private readonly areaAt = new Map<number, { mesh: InstancedMesh; owners: Int32Array }>();
 
   constructor(
     instances: Instance[],
@@ -61,7 +64,7 @@ export class Chunks {
     const rotation = new Quaternion();
     const position = new Vector3();
     const scale = new Vector3();
-    this.areas = [...areas.values()].map((area) => {
+    this.areas = [...areas].map(([key, area]) => {
       const own = new BufferGeometry();
       for (const [name, attribute] of Object.entries(geometry.attributes)) own.setAttribute(name, attribute);
       own.setIndex(geometry.index);
@@ -80,9 +83,23 @@ export class Chunks {
       mesh.castShadow = options.shadowRange === undefined || options.shadowRange > 0;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
+      if (area[0].owner !== undefined) this.areaAt.set(key, { mesh, owners: Int32Array.from(area, (i) => i.owner ?? -1) });
       return { mesh, sphere: mesh.boundingSphere!.clone() };
     });
     this.group.matrixAutoUpdate = false;
+  }
+
+  /** Changes everything that belongs to one owner, which stands within `reach` of a place. */
+  change(owner: number, x: number, z: number, reach: number, apply: (mesh: InstancedMesh, i: number) => void): void {
+    const { size } = this.options;
+    for (let ax = Math.floor((x - reach) / size); ax <= Math.floor((x + reach) / size); ax++) {
+      for (let az = Math.floor((z - reach) / size); az <= Math.floor((z + reach) / size); az++) {
+        const area = this.areaAt.get(ax * 65536 + az);
+        area?.owners.forEach((o, i) => {
+          if (o === owner) apply(area.mesh, i);
+        });
+      }
+    }
   }
 
   update(camera: Camera): void {

@@ -5,6 +5,15 @@ import { FULL_GRAPHICS, LIGHT_GRAPHICS, type SettingName, type Settings } from '
 import type { Simulation, TimeOfDay, Weather } from '../sim/simulation';
 import { DISTANT_CITIES, fromLatLon, SETTLEMENTS, SPACE_ALTITUDE } from '../sim/world';
 
+/** A name on the map, hidden while it has no position. */
+export interface Label {
+  element: HTMLElement;
+  position: { x: number; y: number; z: number } | null;
+  /** Shown while the camera is between these distances. */
+  from: number;
+  to: number;
+}
+
 export interface Level extends View {
   name: string;
 }
@@ -32,6 +41,7 @@ const OPTIONS: { name: SettingName; label: string; note: string }[] = [
   { name: 'glow', label: 'Glow', note: 'Light spilling around lamps and windows' },
   { name: 'sharp', label: 'Full sharpness', note: 'Off draws fewer pixels' },
   { name: 'shadows', label: 'Shadows', note: '' },
+  { name: 'effects', label: 'Full smoke and fire', note: 'Off draws less of it' },
   { name: 'trees', label: 'Trees', note: '' },
   { name: 'buildingDetails', label: 'Building details', note: 'Balconies, shops, solar heaters' },
   { name: 'streetLife', label: 'Street life', note: 'People, parked cars, the beach' },
@@ -79,7 +89,7 @@ export class Hud {
   private readonly altitude = document.createElement('output');
   private readonly levelButtons: HTMLButtonElement[];
   private readonly speedButtons: HTMLButtonElement[];
-  private readonly labels: { element: HTMLElement; position: Vector3; from: number; to: number }[] = [];
+  private readonly labels: Label[] = [];
   private readonly choices: (() => void)[] = [];
   private readonly point = new Vector3();
   private resumeSpeed = 1;
@@ -132,12 +142,14 @@ export class Hud {
     byId('hud').hidden = false;
   }
 
-  private addLabel(name: string, kind: string, position: Vector3, from: number, to: number): void {
+  addLabel(name: string, kind: string, position: Label['position'], from: number, to: number): Label {
     const element = document.createElement('div');
     element.className = `label ${kind}`;
     element.append(Object.assign(document.createElement('span'), { textContent: name }));
     byId('labels').append(element);
-    this.labels.push({ element, position, from, to });
+    const label = { element, position, from, to };
+    this.labels.push(label);
+    return label;
   }
 
   private addChoice<T>(id: string, options: { label: string; value: T }[], get: () => T, set: (value: T) => void): void {
@@ -246,6 +258,10 @@ export class Hud {
   private placeLabels(distance: number): void {
     const { camera } = this.rig;
     this.labels.forEach(({ element, position, from, to }) => {
+      if (!position) {
+        element.hidden = true;
+        return;
+      }
       const p = this.point.copy(position);
       p.y -= curvatureDrop(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
       p.project(camera);

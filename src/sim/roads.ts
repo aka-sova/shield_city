@@ -57,7 +57,7 @@ const MAJOR_EVERY = 5;
 const BRIDGE_HEIGHT = 7.5;
 
 /** The street grid is turned to run along the coast. */
-const TURN = (18 * Math.PI) / 180;
+export const TURN = (18 * Math.PI) / 180;
 const COS = Math.cos(TURN);
 const SIN = Math.sin(TURN);
 /** Average position of the coast in grid coordinates. */
@@ -67,6 +67,9 @@ const HIGHWAY_V = -1450;
 
 /** Approximate grid coordinates: u leads inland and v runs south along the coast. */
 export const toGrid = (x: number, z: number): [u: number, v: number] => [x * COS + z * SIN, z * COS - x * SIN];
+
+/** The opposite of `toGrid`. */
+export const fromGrid = (u: number, v: number): [x: number, z: number] => [u * COS - v * SIN, u * SIN + v * COS];
 
 function turned(u: number, v: number): [number, number] {
   // Far inland the grid gradually turns back to north.

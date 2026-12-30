@@ -102,12 +102,7 @@ export class NearField<Name extends string> {
     for (const [key, tile] of this.tiles) {
       const distance = away(tile.area);
       if (distance > this.reach + SIZE) {
-        for (const { mesh } of tile.meshes) {
-          this.group.remove(mesh);
-          mesh.geometry.dispose();
-          mesh.dispose();
-        }
-        this.tiles.delete(key);
+        this.remove(key, tile);
         continue;
       }
       for (const { layer, mesh } of tile.meshes) {
@@ -115,6 +110,24 @@ export class NearField<Name extends string> {
         mesh.castShadow = layer.castShadow === true && distance < SHADOW_RANGE;
       }
     }
+  }
+
+  /** Creates the things around a place again, because something there has changed. */
+  refresh(x: number, z: number): void {
+    const near = SIZE / 2 + 40;
+    for (const [key, tile] of this.tiles) {
+      const { area } = tile;
+      if (Math.abs(area.x + SIZE / 2 - x) < near && Math.abs(area.z + SIZE / 2 - z) < near) this.remove(key, tile);
+    }
+  }
+
+  private remove(key: string, tile: Tile): void {
+    for (const { mesh } of tile.meshes) {
+      this.group.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
+    this.tiles.delete(key);
   }
 
   private create(area: Area): Tile {

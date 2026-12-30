@@ -1,4 +1,7 @@
 import { City } from './city';
+import { Damage } from './damage';
+import { Defense } from './defense';
+import { PlacementGrid } from './grid';
 import { buildRoads, type RoadNetwork } from './roads';
 import { Terrain } from './terrain';
 import { Traffic } from './traffic';
@@ -18,6 +21,9 @@ export class Simulation {
   readonly terrain = new Terrain();
   readonly roads: RoadNetwork = buildRoads(this.terrain);
   readonly city = new City(this.roads, this.terrain);
+  readonly grid = new PlacementGrid(this.terrain, this.roads, this.city);
+  readonly damage = new Damage(this.city);
+  readonly defense: Defense;
   readonly traffic: Traffic;
   readonly trains = new Trains(this.roads.railway, this.terrain);
   /** Conditions belong to the simulation because they will affect defenses later. */
@@ -28,7 +34,9 @@ export class Simulation {
   time = 0;
   private pending = 0;
 
-  constructor(vehicles = 6500) {
+  /** `seed` decides about the attacks; the city is always the same. */
+  constructor(vehicles = 6500, seed?: number) {
+    this.defense = new Defense(this.grid, this.terrain, this.city, this.damage, seed);
     this.traffic = new Traffic(this.roads, this.terrain, vehicles);
   }
 
@@ -36,6 +44,8 @@ export class Simulation {
     this.time += TICK;
     this.traffic.step(TICK);
     this.trains.step(TICK);
+    this.defense.step(this.time);
+    this.damage.step(this.time);
   }
 
   /** Advances by real time. Returns how far we are between the last two ticks, in [0, 1). */

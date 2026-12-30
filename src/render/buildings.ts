@@ -7,11 +7,13 @@ import {
   Group,
   IcosahedronGeometry,
   SphereGeometry,
+  Matrix4,
   type Camera,
+  type InstancedMesh,
   type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Building, City } from '../sim/city';
+import type { Building, City, Tree } from '../sim/city';
 import type { GraphicsSettings } from '../settings';
 import { worldMaterial } from './atmosphere';
 import { FACADE, facadeMaterial, heightScale } from './facade';
@@ -43,7 +45,7 @@ function describe(buildings: Building[]) {
   const domes: Instance[] = [];
   const beacons: Light[] = [];
 
-  for (const b of buildings) {
+  buildings.forEach((b, owner) => {
     const r = random(b, 0);
     const cos = Math.cos(b.angle);
     const sin = Math.sin(b.angle);
@@ -64,6 +66,7 @@ function describe(buildings: Building[]) {
       depth,
       angle: b.angle,
       color,
+      owner,
       style,
     });
     const shaded = (palette: Color[]) => pick(palette, b.tint).clone().multiplyScalar(0.93 + 0.1 * r);
@@ -206,7 +209,7 @@ function describe(buildings: Building[]) {
         beacons.push({ x: b.x, y: top + 6 + mast, z: b.z, size: 9, color: [2.4, 0.16, 0.1], phase: random(b, 5) });
       }
     }
-  }
+  });
   return { boxes, rounds, curves, prisms, gables, balconies, rooftops, heaters, domes, beacons };
 }
 
@@ -362,6 +365,11 @@ export interface CityView {
   group: Group;
   beacons: Light[];
   update(camera: Camera, distance: number, graphics: GraphicsSettings): void;
+  /** Soot on a building; `damage` is its total damage so far. */
+  blacken(index: number, building: Building, damage: number): void;
+  /** Leaves only a share of a building's height. */
+  lower(index: number, building: Building, share: number): void;
+  removeTree(index: number, tree: Tree): void;
 }
 
 export function createCityView(city: City, noise: Texture): CityView {
@@ -388,7 +396,7 @@ export function createCityView(city: City, noise: Texture): CityView {
   const treeInstances = city.trees.map((t, i) => {
     const r = (i * 0.61803) % 1;
     const width = t.palm ? t.size : t.size * (0.85 + 0.35 * r);
-    return { ...t, width, depth: width, height: t.size, angle: r * 6.3, color: pick(LEAVES, r) };
+    return { ...t, width, depth: width, height: t.size, angle: r * 6.3, color: pick(LEAVES, r), owner: i };
   });
   // From afar a tree is a few pixels, and there are too many of them for anything but the simplest shape.
   const leafy = treeInstances.filter((_, i) => !city.trees[i].palm);
@@ -421,11 +429,52 @@ export function createCityView(city: City, noise: Texture): CityView {
     new Chunks(parts.domes, dome, matte, { size: 4000, far: 12_000 }),
   ];
   const all = [...always, ...details, ...trees];
+  const matrix = new Matrix4();
+  const nothing = new Matrix4().makeScale(0, 0, 0);
+  const blackened = new Map<number, number>();
+  const lowered = new Map<number, number>();
+  const forBuilding = (index: number, b: Building, apply: (mesh: InstancedMesh, i: number) => void) => {
+    const reach = Math.hypot(b.width, b.depth) / 2 + 4;
+    for (const c of [...always, ...details]) c.change(index, b.x, b.z, reach, apply);
+  };
   const group = new Group();
   group.add(...all.map((c) => c.group));
   return {
     group,
     beacons: parts.beacons,
+    blacken(index, b, damage) {
+      const soot = 1 - 0.85 * (damage - (blackened.get(index) ?? 0));
+      blackened.set(index, damage);
+      forBuilding(index, b, (mesh, i) => {
+        for (let k = 0; k < 3; k++) mesh.instanceColor!.array[i * 3 + k] *= soot;
+        mesh.instanceColor!.needsUpdate = true;
+        const style = mesh.geometry.getAttribute('aStyle');
+        // The power fails in badly damaged buildings.
+        if (style && damage > 0.25) {
+          style.setZ(i, 0);
+          style.needsUpdate = true;
+        }
+      });
+    },
+    lower(index, b, share) {
+      const factor = share / (lowered.get(index) ?? 1);
+      lowered.set(index, share);
+      forBuilding(index, b, (mesh, i) => {
+        mesh.getMatrixAt(i, matrix);
+        matrix.elements[5] *= factor;
+        matrix.elements[13] = b.y + (matrix.elements[13] - b.y) * factor;
+        mesh.setMatrixAt(i, matrix);
+        mesh.instanceMatrix.needsUpdate = true;
+      });
+    },
+    removeTree(index, { x, z }) {
+      for (const c of trees) {
+        c.change(index, x, z, 1, (mesh, i) => {
+          mesh.setMatrixAt(i, nothing);
+          mesh.instanceMatrix.needsUpdate = true;
+        });
+      }
+    },
     update(camera, distance, graphics) {
       heightScale.value = 1 - Math.min(1, Math.max(0, (distance - 34_000) / 26_000));
       group.visible = heightScale.value > 0;
